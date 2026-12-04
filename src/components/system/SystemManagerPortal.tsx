@@ -8,14 +8,15 @@ import {
   LogOut,
   Building2,
   CheckCircle2,
-  Sliders,
   ArrowLeft,
+  Sparkles,
 } from 'lucide-react';
 import { apiClient, HubUserAccount } from '../../lib/apiClient';
 import { useHousehold } from '../../context/HouseholdContext';
 import { HouseholdManagerSection, DbHousehold } from './HouseholdManagerSection';
 import { UserManagerSection, DbProfile } from './UserManagerSection';
 import { CreateHouseholdModal } from './CreateHouseholdModal';
+import { AiModelSettingsSection } from './AiModelSettingsSection';
 
 interface SystemManagerPortalProps {
   onInspectHousehold?: (householdId: string) => void;
@@ -29,7 +30,7 @@ export const SystemManagerPortal: React.FC<SystemManagerPortalProps> = ({
   canExitPortal = false,
 }) => {
   const { currentUser, logout } = useHousehold();
-  const [activeTab, setActiveTab] = useState<'households' | 'users'>('households');
+  const [activeTab, setActiveTab] = useState<'households' | 'users' | 'ai'>('households');
   const [households, setHouseholds] = useState<DbHousehold[]>([]);
   const [profiles, setProfiles] = useState<DbProfile[]>([]);
   const [hubUsers, setHubUsers] = useState<HubUserAccount[]>([]);
@@ -221,6 +222,18 @@ export const SystemManagerPortal: React.FC<SystemManagerPortalProps> = ({
             <Users className="w-4 h-4" />
             <span>Users & User Types ({totalUsers})</span>
           </button>
+
+          <button
+            onClick={() => setActiveTab('ai')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+              activeTab === 'ai'
+                ? 'bg-amber-500 text-zinc-950 shadow-md shadow-amber-500/10'
+                : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
+            }`}
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>AI &amp; Models</span>
+          </button>
         </div>
 
         {/* Tab Content */}
@@ -231,7 +244,7 @@ export const SystemManagerPortal: React.FC<SystemManagerPortalProps> = ({
             onSelectHousehold={handleSelectHousehold}
             selectedHouseholdId={selectedHouseId}
           />
-        ) : (
+        ) : activeTab === 'users' ? (
           <UserManagerSection
             profiles={profiles}
             households={households}
@@ -239,6 +252,8 @@ export const SystemManagerPortal: React.FC<SystemManagerPortalProps> = ({
             onRefresh={fetchData}
             currentUserId={currentUser?.id}
           />
+        ) : (
+          <AiModelSettingsSection />
         )}
       </main>
 

@@ -1,52 +1,24 @@
 import { getAuthHeaders } from './dunhasAuthClient';
 import { encodeFileToSafeDataUrl } from './fileEncodingHelpers';
 import { GeminiExtractionResult } from '../types';
+import type {
+  AiSettingsState,
+  AuthSessionResponse,
+  AvailableAiModel,
+  HubUserAccount,
+  UploadFileResult,
+  UserSession,
+} from './apiTypes';
 
-export interface DunhasHubSessionUser {
-  id: string;
-  email: string;
-  displayName: string;
-  avatarUrl?: string | null;
-  role: string;
-  status: string;
-}
-
-export interface UserSession {
-  id: string;
-  email: string;
-  fullName: string;
-  role: 'admin' | 'member' | 'system_manager';
-  isSystemManager: boolean;
-  householdId?: string | null;
-  avatarUrl?: string;
-  authUserId?: string | null;
-}
-
-export interface AuthSessionResponse {
-  authUser: DunhasHubSessionUser | null;
-  user: UserSession | null;
-  needsHouseholdJoin: boolean;
-}
-
-export interface HubUserAccount {
-  id: string;
-  email: string;
-  displayName: string;
-  avatarUrl?: string;
-  role: string;
-  status: string;
-  linkedProfileId: string | null;
-  linkedProfileName: string | null;
-  linkedHouseholdId: string | null;
-  linkedElsewhere: boolean;
-}
-
-export interface UploadFileResult {
-  url: string;
-  key: string;
-  fileName: string;
-  fileType: string;
-}
+export type {
+  AiSettingsState,
+  AuthSessionResponse,
+  AvailableAiModel,
+  DunhasHubSessionUser,
+  HubUserAccount,
+  UploadFileResult,
+  UserSession,
+} from './apiTypes';
 
 export function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers || {});
@@ -259,6 +231,34 @@ export const apiClient = {
         body: JSON.stringify({ householdId, discordUrl }),
       });
       if (!res.ok) throw new Error(await parseErrorMessage(res, 'Webhook test failed'));
+    },
+  },
+
+  system: {
+    async getAiSettings(): Promise<AiSettingsState> {
+      const res = await apiFetch('/api/system/ai-settings');
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load AI settings'));
+      return res.json();
+    },
+
+    async updateAiSettings(payload: {
+      model?: string;
+      apiKey?: string;
+      clearApiKeyOverride?: boolean;
+    }): Promise<AiSettingsState> {
+      const res = await apiFetch('/api/system/ai-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to save AI settings'));
+      return res.json();
+    },
+
+    async listAiModels(): Promise<{ models: AvailableAiModel[]; currentModel: string }> {
+      const res = await apiFetch('/api/system/ai-models');
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load available models'));
+      return res.json();
     },
   },
 

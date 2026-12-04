@@ -1,4 +1,5 @@
 import { AppEnv, jsonResponse, requireAuth } from './_auth';
+import { FALLBACK_GEMINI_MODEL, getAiConfig } from './_aiSettings';
 
 const ALLOWED_SCAN_MIMES = new Set([
   'application/pdf',
@@ -51,7 +52,8 @@ export const onRequestPost: PagesFunction<AppEnv> = async (context) => {
       return jsonResponse({ error: 'Admin privileges required to scan bills' }, 403);
     }
 
-    if (!env.GEMINI_API_KEY) {
+    const aiConfig = await getAiConfig(env);
+    if (!aiConfig.hasApiKey) {
       return jsonResponse(
         { error: 'GEMINI_API_KEY is not configured on the server', unconfigured: true },
         503
@@ -77,7 +79,10 @@ export const onRequestPost: PagesFunction<AppEnv> = async (context) => {
       );
     }
 
-    const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+    const models =
+      aiConfig.model !== FALLBACK_GEMINI_MODEL
+        ? [aiConfig.model, FALLBACK_GEMINI_MODEL]
+        : [aiConfig.model];
     let lastError = 'Unknown Gemini error';
 
     for (const model of models) {
@@ -87,7 +92,7 @@ export const onRequestPost: PagesFunction<AppEnv> = async (context) => {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-goog-api-key': env.GEMINI_API_KEY,
+            'x-goog-api-key': aiConfig.apiKey,
           },
           body: JSON.stringify({
             contents: [
