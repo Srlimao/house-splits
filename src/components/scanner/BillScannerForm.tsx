@@ -19,6 +19,8 @@ interface BillScannerFormProps {
   totalAmount: number;
   currency: string;
   dueDate: string;
+  paymentEntity: string;
+  paymentReference: string;
   isSaving: boolean;
   isValidSplit: boolean;
   sumPercentage: number;
@@ -31,6 +33,8 @@ interface BillScannerFormProps {
   onCategoryIdChange: (val: string) => void;
   onTotalAmountChange: (val: number) => void;
   onDueDateChange: (val: string) => void;
+  onPaymentEntityChange: (val: string) => void;
+  onPaymentReferenceChange: (val: string) => void;
   onSplitEvenly: () => void;
   onAutoBalance: () => void;
   onPercentageChange: (profileId: string, value: number) => void;
@@ -48,6 +52,8 @@ export const BillScannerForm: React.FC<BillScannerFormProps> = ({
   totalAmount,
   currency,
   dueDate,
+  paymentEntity,
+  paymentReference,
   isSaving,
   isValidSplit,
   sumPercentage,
@@ -60,6 +66,8 @@ export const BillScannerForm: React.FC<BillScannerFormProps> = ({
   onCategoryIdChange,
   onTotalAmountChange,
   onDueDateChange,
+  onPaymentEntityChange,
+  onPaymentReferenceChange,
   onSplitEvenly,
   onAutoBalance,
   onPercentageChange,
@@ -156,6 +164,33 @@ export const BillScannerForm: React.FC<BillScannerFormProps> = ({
               className="w-full bg-zinc-950/80 border border-zinc-800 rounded-xl pl-9 pr-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-brand-500"
             />
           </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label className="block text-xs font-semibold text-zinc-400 uppercase mb-1">
+            Entidade <span className="text-zinc-500 normal-case font-normal">(optional)</span>
+          </label>
+          <input
+            type="text"
+            value={paymentEntity}
+            onChange={(e) => onPaymentEntityChange(e.target.value)}
+            placeholder="e.g. 20174"
+            className="w-full bg-zinc-950/80 border border-zinc-800 rounded-xl px-3 py-2 text-sm font-mono text-zinc-100 focus:outline-none focus:border-brand-500"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-zinc-400 uppercase mb-1">
+            Reference <span className="text-zinc-500 normal-case font-normal">(optional)</span>
+          </label>
+          <input
+            type="text"
+            value={paymentReference}
+            onChange={(e) => onPaymentReferenceChange(e.target.value)}
+            placeholder="e.g. 123 456 789"
+            className="w-full bg-zinc-950/80 border border-zinc-800 rounded-xl px-3 py-2 text-sm font-mono text-zinc-100 focus:outline-none focus:border-brand-500"
+          />
         </div>
       </div>
 

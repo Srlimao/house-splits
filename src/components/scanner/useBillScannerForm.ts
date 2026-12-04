@@ -20,6 +20,8 @@ export function useBillScannerForm(onClose: () => void) {
   const [providerName, setProviderName] = useState('');
   const [categoryId, setCategoryId] = useState<string>(categories[1]?.id || categories[0]?.id || '');
   const [invoiceNumber, setInvoiceNumber] = useState('');
+  const [paymentEntity, setPaymentEntity] = useState('');
+  const [paymentReference, setPaymentReference] = useState('');
   const [totalAmount, setTotalAmount] = useState<number>(0);
   const [dueDate, setDueDate] = useState<string>(getTodayIsoDate());
   const [issueDate, setIssueDate] = useState<string>('');
@@ -66,6 +68,8 @@ export function useBillScannerForm(onClose: () => void) {
     setProviderName('');
     setCategoryId(categories[1]?.id || categories[0]?.id || '');
     setInvoiceNumber('');
+    setPaymentEntity('');
+    setPaymentReference('');
     setTotalAmount(0);
     setDueDate(getTodayIsoDate());
     setIssueDate('');
@@ -96,6 +100,8 @@ export function useBillScannerForm(onClose: () => void) {
       setDueDate(result.dueDate || getTodayIsoDate());
       if (result.issueDate) setIssueDate(result.issueDate);
       if (result.invoiceNumber) setInvoiceNumber(result.invoiceNumber);
+      if (result.paymentEntity) setPaymentEntity(result.paymentEntity);
+      if (result.paymentReference) setPaymentReference(result.paymentReference);
       if (result.notes) setNotes(result.notes);
 
       const matchedCat = categories.find((c) => c.code === result.categorySuggestion) || categories[0];
@@ -221,6 +227,8 @@ export function useBillScannerForm(onClose: () => void) {
         categoryId,
         providerName: providerName.trim(),
         invoiceNumber: invoiceNumber || undefined,
+        paymentEntity: paymentEntity.trim() || undefined,
+        paymentReference: paymentReference.trim() || undefined,
         totalAmount,
         currency: household.currency,
         dueDate,
@@ -263,10 +271,10 @@ export function useBillScannerForm(onClose: () => void) {
     scanError,
     providerName,
     setProviderName,
-    categoryId,
-    setCategoryId,
-    totalAmount,
-    setTotalAmount,
+    categoryId, setCategoryId,
+    paymentEntity, setPaymentEntity,
+    paymentReference, setPaymentReference,
+    totalAmount, setTotalAmount,
     dueDate,
     setDueDate,
     notes,

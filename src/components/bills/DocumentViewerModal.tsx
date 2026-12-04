@@ -4,6 +4,7 @@ import { formatCurrency } from '../../lib/splitCalculator';
 import { useHousehold } from '../../context/HouseholdContext';
 import { apiClient } from '../../lib/apiClient';
 import { downloadBillDocument, isSafeDocumentUrl } from './documentDownloadUtils';
+import { BillPaymentDetailsBox } from './BillPaymentDetailsBox';
 import { X, Download, FileText, Building, ExternalLink, Upload, Loader2 } from 'lucide-react';
 
 interface DocumentViewerModalProps {
@@ -133,6 +134,13 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               </span>
             </div>
           </div>
+
+          <BillPaymentDetailsBox
+            paymentEntity={bill.paymentEntity}
+            paymentReference={bill.paymentReference}
+            totalAmount={bill.totalAmount}
+            currency={bill.currency}
+          />
 
           {hasOriginalDocument && documentUrl ? (
             <div className="rounded-xl bg-zinc-900/80 border border-zinc-800 p-4 flex flex-col items-center justify-center text-center">

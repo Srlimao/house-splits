@@ -77,6 +77,8 @@ export interface Bill {
   categoryId: string;
   providerName: string;
   invoiceNumber?: string;
+  paymentEntity?: string;
+  paymentReference?: string;
   totalAmount: number;
   currency: string;
   issueDate?: string;
@@ -111,6 +113,8 @@ export interface GeminiExtractionResult {
   providerName: string;
   categorySuggestion: BillCategoryCode;
   invoiceNumber?: string;
+  paymentEntity?: string;
+  paymentReference?: string;
   totalAmount: number;
   currency: string;
   issueDate?: string;

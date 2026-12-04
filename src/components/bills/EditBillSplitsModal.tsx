@@ -88,6 +88,33 @@ export const EditBillSplitsModal: React.FC<EditBillSplitsModalProps> = ({
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-zinc-400 uppercase mb-1">
+                Entidade <span className="text-zinc-500 normal-case font-normal">(optional)</span>
+              </label>
+              <input
+                type="text"
+                value={form.paymentEntity}
+                onChange={(e) => form.setPaymentEntity(e.target.value)}
+                placeholder="e.g. 20174"
+                className="w-full bg-zinc-950/80 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs font-mono text-zinc-100 focus:outline-none focus:border-brand-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-zinc-400 uppercase mb-1">
+                Reference <span className="text-zinc-500 normal-case font-normal">(optional)</span>
+              </label>
+              <input
+                type="text"
+                value={form.paymentReference}
+                onChange={(e) => form.setPaymentReference(e.target.value)}
+                placeholder="e.g. 123 456 789"
+                className="w-full bg-zinc-950/80 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs font-mono text-zinc-100 focus:outline-none focus:border-brand-500"
+              />
+            </div>
+          </div>
+
           <EditBillDocumentSection
             fileAction={form.fileAction}
             newFile={form.newFile}

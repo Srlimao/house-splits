@@ -40,7 +40,10 @@ export async function registerPushServiceWorker(): Promise<ServiceWorkerRegistra
 export async function getExistingPushSubscription(): Promise<PushSubscription | null> {
   if (!isPushNotificationSupported()) return null;
   try {
-    const registration = await navigator.serviceWorker.ready;
+    const registration =
+      (await navigator.serviceWorker.getRegistration('/')) ||
+      (await navigator.serviceWorker.getRegistration());
+    if (!registration) return null;
     return await registration.pushManager.getSubscription();
   } catch {
     return null;

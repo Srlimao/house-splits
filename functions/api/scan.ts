@@ -18,6 +18,8 @@ Strictly output a single JSON object with these keys:
   "providerName": "Name of the utility provider, landlord, or service (e.g. EDP Comercial, Vodafone, Iberdrola, Landlord)",
   "categorySuggestion": "One of: 'rent', 'electricity', 'water', 'internet', 'gas', 'other'",
   "invoiceNumber": "Invoice or reference number, or null if not found",
+  "paymentEntity": "Provider payment entity code (e.g. Multibanco Entidade, 5 digits), or null if not found",
+  "paymentReference": "Provider payment reference (e.g. Multibanco Referencia, 9 digits), or null if not found",
   "totalAmount": 0.00,
   "currency": "EUR",
   "issueDate": "YYYY-MM-DD" or null,
@@ -136,6 +138,10 @@ export const onRequestPost: PagesFunction<AppEnv> = async (context) => {
             providerName: String(parsed.providerName || 'Utility Provider'),
             categorySuggestion: sanitizeCategory(String(parsed.categorySuggestion || '')),
             invoiceNumber: parsed.invoiceNumber ? String(parsed.invoiceNumber) : undefined,
+            paymentEntity: parsed.paymentEntity ? String(parsed.paymentEntity).trim() : undefined,
+            paymentReference: parsed.paymentReference
+              ? String(parsed.paymentReference).trim()
+              : undefined,
             totalAmount: Number(parsed.totalAmount) || 0,
             currency: String(parsed.currency || 'EUR'),
             issueDate: parsed.issueDate ? String(parsed.issueDate) : undefined,

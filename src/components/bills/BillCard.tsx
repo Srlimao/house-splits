@@ -3,6 +3,7 @@ import { Bill, BillCategory, Profile } from '../../types';
 import { formatCurrency } from '../../lib/splitCalculator';
 import { DEFAULT_AVATAR_URL } from '../../context/householdStorageAndNormalizers';
 import { BillSplitRow } from './BillSplitRow';
+import { BillPaymentDetailsBox } from './BillPaymentDetailsBox';
 import {
   Zap,
   Droplet,
@@ -103,6 +104,14 @@ export const BillCard: React.FC<BillCardProps> = ({
                 <span className="text-emerald-400 font-medium">Provider Paid</span>
               ) : (
                 <span className="text-amber-400 font-medium">Provider Unpaid</span>
+              )}
+              {(bill.paymentEntity || bill.paymentReference) && (
+                <>
+                  <span>•</span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-brand-400 border border-zinc-700/60">
+                    Pay Ref
+                  </span>
+                </>
               )}
             </div>
 
@@ -221,6 +230,12 @@ export const BillCard: React.FC<BillCardProps> = ({
       {/* Expanded Splits Drawer */}
       {isExpanded && (
         <div className="px-4 pb-4 sm:px-5 sm:pb-5 pt-2 border-t border-zinc-800/80 bg-zinc-950/40 space-y-3">
+          <BillPaymentDetailsBox
+            paymentEntity={bill.paymentEntity}
+            paymentReference={bill.paymentReference}
+            totalAmount={bill.totalAmount}
+            currency={currency}
+          />
           <div className="flex items-center justify-between text-xs text-zinc-400 font-semibold uppercase tracking-wider">
             <span>Roommate Breakdown</span>
             <div className="flex items-center gap-3">

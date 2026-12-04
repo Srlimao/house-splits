@@ -90,6 +90,8 @@ export const onRequestGet: PagesFunction<AppEnv> = async (context) => {
       categoryId: b.category_id,
       providerName: b.provider_name,
       invoiceNumber: b.invoice_number,
+      paymentEntity: b.payment_entity || undefined,
+      paymentReference: b.payment_reference || undefined,
       totalAmount: Number(b.total_amount) || 0,
       currency: b.currency || 'EUR',
       issueDate: b.issue_date,
@@ -163,10 +165,10 @@ export const onRequestPost: PagesFunction<AppEnv> = async (context) => {
     const insertBillRow = async (pathToPersist: string | null) => {
       await env.DB.prepare(
         `INSERT INTO bills (
-          id, household_id, category_id, provider_name, invoice_number, total_amount, currency,
-          issue_date, due_date, period_start, period_end, file_path, file_type, file_name, paid_to_provider,
-          paid_to_provider_at, created_by, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          id, household_id, category_id, provider_name, invoice_number, payment_entity, payment_reference,
+          total_amount, currency, issue_date, due_date, period_start, period_end, file_path, file_type,
+          file_name, paid_to_provider, paid_to_provider_at, created_by, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
         .bind(
           newId,
@@ -174,6 +176,12 @@ export const onRequestPost: PagesFunction<AppEnv> = async (context) => {
           categoryId,
           bill.providerName || 'Utility Bill',
           bill.invoiceNumber || '',
+          typeof bill.paymentEntity === 'string' && bill.paymentEntity.trim()
+            ? bill.paymentEntity.trim()
+            : null,
+          typeof bill.paymentReference === 'string' && bill.paymentReference.trim()
+            ? bill.paymentReference.trim()
+            : null,
           Number(bill.totalAmount) || 0,
           bill.currency || 'EUR',
           bill.issueDate || null,

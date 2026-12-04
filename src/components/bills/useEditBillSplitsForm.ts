@@ -11,6 +11,8 @@ export function useEditBillSplitsForm(bill: Bill, onClose: () => void) {
   const [providerName, setProviderName] = useState<string>(bill.providerName);
   const [dueDate, setDueDate] = useState<string>(bill.dueDate || getTodayIsoDate());
   const [invoiceNumber, setInvoiceNumber] = useState<string>(bill.invoiceNumber || '');
+  const [paymentEntity, setPaymentEntity] = useState<string>(bill.paymentEntity || '');
+  const [paymentReference, setPaymentReference] = useState<string>(bill.paymentReference || '');
   const [totalAmount, setTotalAmount] = useState<number>(bill.totalAmount);
 
   const [newFile, setNewFile] = useState<File | null>(null);
@@ -25,6 +27,8 @@ export function useEditBillSplitsForm(bill: Bill, onClose: () => void) {
       setProviderName(bill.providerName || '');
       setDueDate(bill.dueDate || getTodayIsoDate());
       setInvoiceNumber(bill.invoiceNumber || '');
+      setPaymentEntity(bill.paymentEntity || '');
+      setPaymentReference(bill.paymentReference || '');
       setTotalAmount(Number(bill.totalAmount) || 0);
       setNewFile(null);
       setFileAction('keep');
@@ -186,6 +190,8 @@ export function useEditBillSplitsForm(bill: Bill, onClose: () => void) {
         providerName: providerName.trim(),
         dueDate,
         invoiceNumber: invoiceNumber.trim() || undefined,
+        paymentEntity: paymentEntity.trim(),
+        paymentReference: paymentReference.trim(),
         totalAmount,
       };
 
@@ -212,6 +218,10 @@ export function useEditBillSplitsForm(bill: Bill, onClose: () => void) {
     setProviderName,
     dueDate,
     setDueDate,
+    paymentEntity,
+    setPaymentEntity,
+    paymentReference,
+    setPaymentReference,
     totalAmount,
     newFile,
     setNewFile,

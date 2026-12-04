@@ -20,6 +20,8 @@ const ADMIN_BILL_FIELDS = [
   'providerName',
   'dueDate',
   'invoiceNumber',
+  'paymentEntity',
+  'paymentReference',
   'filePath',
   'fileName',
   'fileType',
@@ -103,6 +105,30 @@ export const onRequestPut: PagesFunction<AppEnv> = async (context) => {
         'UPDATE bills SET invoice_number = ?, updated_at = datetime("now") WHERE id = ?'
       )
         .bind(body.invoiceNumber || null, billId)
+        .run();
+    }
+
+    if (body.paymentEntity !== undefined) {
+      const entityVal =
+        typeof body.paymentEntity === 'string' && body.paymentEntity.trim()
+          ? body.paymentEntity.trim()
+          : null;
+      await env.DB.prepare(
+        'UPDATE bills SET payment_entity = ?, updated_at = datetime("now") WHERE id = ?'
+      )
+        .bind(entityVal, billId)
+        .run();
+    }
+
+    if (body.paymentReference !== undefined) {
+      const refVal =
+        typeof body.paymentReference === 'string' && body.paymentReference.trim()
+          ? body.paymentReference.trim()
+          : null;
+      await env.DB.prepare(
+        'UPDATE bills SET payment_reference = ?, updated_at = datetime("now") WHERE id = ?'
+      )
+        .bind(refVal, billId)
         .run();
     }
 

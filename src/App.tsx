@@ -8,6 +8,7 @@ import { BillList } from './components/bills/BillList';
 import { SplitRulesManager } from './components/settings/SplitRulesManager';
 import { BillScannerModal } from './components/scanner/BillScannerModal';
 import { HouseholdSettingsModal } from './components/settings/HouseholdSettingsModal';
+import { PushReminderPromptModal } from './components/settings/PushReminderPromptModal';
 import { PaymentInfoModal } from './components/settlement/PaymentInfoModal';
 import { RoommateManagerModal } from './components/roommates/RoommateManagerModal';
 import { AuthScreen } from './components/auth/AuthScreen';
@@ -265,6 +266,8 @@ const MainAppContent: React.FC = () => {
         isOpen={isRoommatesOpen}
         onClose={() => setIsRoommatesOpen(false)}
       />
+
+      {currentUser.id && <PushReminderPromptModal userId={currentUser.id} />}
 
     </div>
   );

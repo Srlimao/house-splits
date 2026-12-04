@@ -183,6 +183,8 @@ export function normalizeBill(raw: any): Bill {
     categoryId: String(raw?.categoryId || raw?.category_id || ''),
     providerName: String(raw?.providerName || raw?.provider_name || 'Utility Bill'),
     invoiceNumber: raw?.invoiceNumber || raw?.invoice_number || undefined,
+    paymentEntity: raw?.paymentEntity || raw?.payment_entity || undefined,
+    paymentReference: raw?.paymentReference || raw?.payment_reference || undefined,
     totalAmount,
     currency: String(raw?.currency || 'EUR'),
     issueDate,

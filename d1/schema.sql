@@ -61,6 +61,8 @@ CREATE TABLE IF NOT EXISTS bills (
     category_id TEXT NOT NULL REFERENCES bill_categories(id),
     provider_name TEXT NOT NULL,
     invoice_number TEXT,
+    payment_entity TEXT,
+    payment_reference TEXT,
     total_amount REAL NOT NULL CHECK (total_amount >= 0),
     currency TEXT NOT NULL DEFAULT 'EUR',
     issue_date TEXT,
