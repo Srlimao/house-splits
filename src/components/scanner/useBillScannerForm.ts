@@ -91,18 +91,18 @@ export function useBillScannerForm(onClose: () => void) {
     reader.readAsDataURL(selectedFile);
 
     try {
-      setScanStep('Sending to Google Gemini 2.5 Flash...');
+      setScanStep('Analyzing bill with Gemini AI...');
       const result: GeminiExtractionResult = await scanBillWithGemini(selectedFile);
 
       setScanStep('Populating invoice details & split presets...');
       setProviderName(result.providerName || '');
       setTotalAmount(Number(result.totalAmount) || 0);
       setDueDate(result.dueDate || getTodayIsoDate());
-      if (result.issueDate) setIssueDate(result.issueDate);
-      if (result.invoiceNumber) setInvoiceNumber(result.invoiceNumber);
-      if (result.paymentEntity) setPaymentEntity(result.paymentEntity);
-      if (result.paymentReference) setPaymentReference(result.paymentReference);
-      if (result.notes) setNotes(result.notes);
+      setIssueDate(result.issueDate || '');
+      setInvoiceNumber(result.invoiceNumber || '');
+      setPaymentEntity(result.paymentEntity || '');
+      setPaymentReference(result.paymentReference || '');
+      setNotes(result.notes || '');
 
       const matchedCat = categories.find((c) => c.code === result.categorySuggestion) || categories[0];
       if (matchedCat) {

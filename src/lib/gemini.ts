@@ -13,9 +13,21 @@ async function fileToBase64(file: File): Promise<string> {
   });
 }
 
+function inferScanMimeType(file: File): string {
+  const rawType = (file.type || '').toLowerCase().trim();
+  if (rawType && rawType !== 'application/octet-stream') {
+    return rawType;
+  }
+  const lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith('.pdf')) return 'application/pdf';
+  if (lowerName.endsWith('.png')) return 'image/png';
+  if (lowerName.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
 export async function scanBillWithGemini(file: File): Promise<GeminiExtractionResult> {
   const base64Data = await fileToBase64(file);
-  const mimeType = file.type || 'image/jpeg';
+  const mimeType = inferScanMimeType(file);
 
   try {
     return await apiClient.bills.scan(base64Data, mimeType);
