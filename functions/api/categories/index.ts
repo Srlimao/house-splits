@@ -1,56 +1,32 @@
-interface Env {
-  DB: D1Database;
-}
+import { AppEnv, canAccessHousehold, jsonResponse, requireAuth } from '../_auth';
 
-export const onRequestGet: PagesFunction<Env> = async (context) => {
+export const onRequestGet: PagesFunction<AppEnv> = async (context) => {
   try {
+    const auth = await requireAuth(context.request, context.env);
+    if ('response' in auth) return auth.response;
+    const { ctx } = auth;
     const { request, env } = context;
-    if (!env.DB) return new Response(JSON.stringify({ error: 'DB not available' }), { status: 500 });
 
     const url = new URL(request.url);
-    const householdId = url.searchParams.get('household_id');
+    const householdId = url.searchParams.get('household_id') || ctx.profile?.household_id || null;
 
-    let query = 'SELECT id, household_id, name, code, icon, color_hex, created_at FROM bill_categories';
+    const query = 'SELECT id, household_id, name, code, icon, color_hex, created_at FROM bill_categories';
     let results: any[];
 
     if (householdId) {
-      const res = await env.DB.prepare(
-        `${query} WHERE household_id = ? ORDER BY created_at ASC`
-      )
+      if (!canAccessHousehold(ctx, householdId)) {
+        return jsonResponse({ error: 'Access denied for this household' }, 403);
+      }
+      const res = await env.DB.prepare(`${query} WHERE household_id = ? ORDER BY created_at ASC`)
         .bind(householdId)
         .all();
       results = res.results || [];
     } else {
+      if (!ctx.isSystemManager) {
+        return jsonResponse({ error: 'System Manager privileges required' }, 403);
+      }
       const res = await env.DB.prepare(`${query} ORDER BY created_at ASC`).all();
       results = res.results || [];
-    }
-
-    // If household has no categories yet and a householdId was provided, seed default categories
-    if (results.length === 0 && householdId) {
-      const defaultCategories = [
-        { id: crypto.randomUUID(), name: 'Rent', code: 'rent', icon: 'home', colorHex: '#6366f1' },
-        { id: crypto.randomUUID(), name: 'Electricity', code: 'electricity', icon: 'zap', colorHex: '#f59e0b' },
-        { id: crypto.randomUUID(), name: 'Water', code: 'water', icon: 'droplet', colorHex: '#3b82f6' },
-        { id: crypto.randomUUID(), name: 'Internet', code: 'internet', icon: 'wifi', colorHex: '#8b5cf6' },
-        { id: crypto.randomUUID(), name: 'Gas', code: 'gas', icon: 'flame', colorHex: '#ef4444' },
-      ];
-
-      for (const cat of defaultCategories) {
-        await env.DB.prepare(
-          'INSERT INTO bill_categories (id, household_id, name, code, icon, color_hex) VALUES (?, ?, ?, ?, ?, ?)'
-        )
-          .bind(cat.id, householdId, cat.name, cat.code, cat.icon, cat.colorHex)
-          .run();
-      }
-
-      results = defaultCategories.map((c) => ({
-        id: c.id,
-        household_id: householdId,
-        name: c.name,
-        code: c.code,
-        icon: c.icon,
-        color_hex: c.colorHex,
-      }));
     }
 
     const mapped = (results || []).map((c: any) => ({
@@ -63,12 +39,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       createdAt: c.created_at,
     }));
 
-    return new Response(JSON.stringify(mapped), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse(mapped, 200);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Error fetching categories';
-    return new Response(JSON.stringify({ error: msg }), { status: 500 });
+    return jsonResponse({ error: msg }, 500);
   }
 };

@@ -1,4 +1,4 @@
-// HouseSplits Web Push Notification Client Service
+import { apiFetch } from './apiClient';
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -28,9 +28,7 @@ export async function getNotificationPermission(): Promise<NotificationPermissio
 export async function registerPushServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (!isPushNotificationSupported()) return null;
   try {
-    const registration = await navigator.serviceWorker.register('/sw.js', {
-      scope: '/',
-    });
+    const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
     await navigator.serviceWorker.ready;
     return registration;
   } catch (err) {
@@ -49,15 +47,11 @@ export async function getExistingPushSubscription(): Promise<PushSubscription | 
   }
 }
 
-export async function subscribeToPushNotifications(
-  profileId: string,
-  householdId?: string
-): Promise<PushSubscription> {
+export async function subscribeToPushNotifications(): Promise<PushSubscription> {
   if (!isPushNotificationSupported()) {
     throw new Error('Push notifications are not supported on this browser or device.');
   }
 
-  // 1. Request browser / Android notification permission
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') {
     throw new Error(
@@ -67,36 +61,28 @@ export async function subscribeToPushNotifications(
     );
   }
 
-  // 2. Ensure Service Worker is registered
   const registration = await registerPushServiceWorker();
   if (!registration) {
     throw new Error('Could not initialize service worker.');
   }
 
-  // 3. Fetch VAPID public key from backend
-  const resKey = await fetch('/api/notifications/vapid-key');
+  const resKey = await apiFetch('/api/notifications/vapid-key');
   if (!resKey.ok) {
     throw new Error('Could not retrieve VAPID public key from server.');
   }
   const { publicKey } = await resKey.json();
 
-  // 4. Subscribe with PushManager
   const applicationServerKey = urlBase64ToUint8Array(publicKey);
   const subscription = await registration.pushManager.subscribe({
     userVisibleOnly: true,
     applicationServerKey: applicationServerKey as unknown as BufferSource,
   });
 
-  // 5. Send subscription to backend Cloudflare D1
   const subJson = subscription.toJSON();
-  const resSave = await fetch('/api/notifications/subscribe', {
+  const resSave = await apiFetch('/api/notifications/subscribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      profileId,
-      householdId,
-      subscription: subJson,
-    }),
+    body: JSON.stringify({ subscription: subJson }),
   });
 
   if (!resSave.ok) {
@@ -107,13 +93,13 @@ export async function subscribeToPushNotifications(
   return subscription;
 }
 
-export async function unsubscribeFromPushNotifications(profileId?: string): Promise<boolean> {
+export async function unsubscribeFromPushNotifications(): Promise<boolean> {
   if (!isPushNotificationSupported()) return false;
   try {
     const registration = await navigator.serviceWorker.ready;
     const subscription = await registration.pushManager.getSubscription();
     if (subscription) {
-      await fetch('/api/notifications/subscribe', {
+      await apiFetch('/api/notifications/subscribe', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ endpoint: subscription.endpoint }),
@@ -127,11 +113,10 @@ export async function unsubscribeFromPushNotifications(profileId?: string): Prom
   return false;
 }
 
-export async function sendTestPushNotification(profileId: string): Promise<any> {
-  const res = await fetch('/api/notifications/test', {
+export async function sendTestPushNotification(): Promise<any> {
+  const res = await apiFetch('/api/notifications/test', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ profileId }),
   });
   const data = await res.json();
   if (!res.ok) {

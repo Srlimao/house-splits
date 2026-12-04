@@ -1,153 +1,294 @@
-// Cloudflare Pages Functions Web Crypto Auth Utility
-
-const DEFAULT_SECRET = 'housesplits_jwt_edge_secret_2026_super_secure';
-
-export async function hashPassword(password: string): Promise<string> {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const encoder = new TextEncoder();
-  const passwordKey = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(password),
-    { name: 'PBKDF2' },
-    false,
-    ['deriveBits']
-  );
-
-  const derivedBits = await crypto.subtle.deriveBits(
-    {
-      name: 'PBKDF2',
-      salt,
-      iterations: 100000,
-      hash: 'SHA-256',
-    },
-    passwordKey,
-    256
-  );
-
-  const saltHex = Array.from(salt).map((b) => b.toString(16).padStart(2, '0')).join('');
-  const hashHex = Array.from(new Uint8Array(derivedBits)).map((b) => b.toString(16).padStart(2, '0')).join('');
-  return `${saltHex}:${hashHex}`;
+export interface AppEnv {
+  DB: D1Database;
+  AUTH_DB?: D1Database;
+  BILLS_BUCKET?: R2Bucket;
+  GEMINI_API_KEY?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_JWK?: string;
+  VAPID_SUBJECT?: string;
+  CRON_SECRET?: string;
 }
 
-export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
-  const [saltHex, originalHashHex] = storedHash.split(':');
-  if (!saltHex || !originalHashHex) return false;
+export interface DunhasAuthUser {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarUrl?: string | null;
+  role: string;
+  status: string;
+}
 
-  const salt = new Uint8Array(
-    saltHex.match(/.{1,2}/g)?.map((byte) => parseInt(byte, 16)) || []
-  );
+export interface HouseProfileRow {
+  id: string;
+  household_id: string | null;
+  auth_user_id: string | null;
+  full_name: string;
+  nickname: string | null;
+  email: string;
+  avatar_url: string | null;
+  role: string;
+  is_system_manager: number;
+  is_active: number;
+}
 
-  const encoder = new TextEncoder();
-  const passwordKey = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(password),
-    { name: 'PBKDF2' },
-    false,
-    ['deriveBits']
-  );
+export interface AuthContext {
+  authUser: DunhasAuthUser;
+  profile: HouseProfileRow | null;
+  isSystemManager: boolean;
+  deactivated: boolean;
+}
 
-  const derivedBits = await crypto.subtle.deriveBits(
-    {
-      name: 'PBKDF2',
-      salt,
-      iterations: 100000,
-      hash: 'SHA-256',
-    },
-    passwordKey,
-    256
-  );
+const DUNHAS_SESSION_COOKIE = 'dunhas_session';
+const LEGACY_SESSION_COOKIE = 'housesplits_session';
 
-  const computedHashHex = Array.from(new Uint8Array(derivedBits))
+export function clearLegacySessionCookieHeader(): string {
+  return `${LEGACY_SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+}
+
+export function jsonResponse(
+  data: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>
+): Response {
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+  });
+  if (extraHeaders) {
+    Object.entries(extraHeaders).forEach(([k, v]) => headers.set(k, v));
+  }
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+export function extractDunhasToken(request: Request): string | null {
+  const authHeader = request.headers.get('Authorization') || '';
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) return token;
+  }
+
+  const cookieHeader = request.headers.get('Cookie');
+  if (!cookieHeader) return null;
+
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const name = part.slice(0, idx).trim();
+    if (name === DUNHAS_SESSION_COOKIE) {
+      const rawVal = part.slice(idx + 1).trim();
+      if (!rawVal) return null;
+      try {
+        return decodeURIComponent(rawVal);
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
-
-  return computedHashHex === originalHashHex;
 }
 
-export async function createJwt(payload: Record<string, unknown>, secret = DEFAULT_SECRET): Promise<string> {
-  const header = { alg: 'HS256', typ: 'JWT' };
-  const encodedHeader = btoa(JSON.stringify(header)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-  
-  const now = Math.floor(Date.now() / 1000);
-  const fullPayload = {
-    ...payload,
-    iat: now,
-    exp: now + 60 * 60 * 24 * 30, // 30 days session
-  };
-  const encodedPayload = btoa(JSON.stringify(fullPayload)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+export async function verifyDunhasAuthUser(
+  request: Request,
+  env: AppEnv
+): Promise<DunhasAuthUser | null> {
+  const rawToken = extractDunhasToken(request);
+  if (!rawToken) return null;
 
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
+  if (env.AUTH_DB) {
+    const tokenHash = await sha256Hex(rawToken);
+    const now = Date.now();
+    const row = await env.AUTH_DB.prepare(
+      `SELECT u.id, u.email, u.display_name, u.avatar_url, u.role, u.status
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ?1 AND s.expires_at > ?2`
+    )
+      .bind(tokenHash, now)
+      .first<{
+        id: string;
+        email: string;
+        display_name: string | null;
+        avatar_url: string | null;
+        role: string | null;
+        status: string | null;
+      }>();
 
-  const signature = await crypto.subtle.sign(
-    'HMAC',
-    key,
-    encoder.encode(`${encodedHeader}.${encodedPayload}`)
-  );
+    if (!row || row.status === 'blocked') return null;
 
-  const encodedSignature = btoa(String.fromCharCode(...new Uint8Array(signature)))
-    .replace(/=/g, '')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_');
+    return {
+      id: row.id,
+      email: row.email,
+      displayName: row.display_name || row.email.split('@')[0],
+      avatarUrl: row.avatar_url,
+      role: row.role || 'user',
+      status: row.status || 'active',
+    };
+  }
 
-  return `${encodedHeader}.${encodedPayload}.${encodedSignature}`;
-}
-
-export async function verifyJwt(token: string, secret = DEFAULT_SECRET): Promise<Record<string, unknown> | null> {
   try {
-    const parts = token.split('.');
-    if (parts.length !== 3) return null;
-    const [headerB64, payloadB64, signatureB64] = parts;
-
-    const encoder = new TextEncoder();
-    const key = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(secret),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['verify']
-    );
-
-    const rawSignature = Uint8Array.from(
-      atob(signatureB64.replace(/-/g, '+').replace(/_/g, '/')),
-      (c) => c.charCodeAt(0)
-    );
-
-    const isValid = await crypto.subtle.verify(
-      'HMAC',
-      key,
-      rawSignature,
-      encoder.encode(`${headerB64}.${payloadB64}`)
-    );
-
-    if (!isValid) return null;
-
-    const payload = JSON.parse(atob(payloadB64.replace(/-/g, '+').replace(/_/g, '/')));
-    if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) {
-      return null; // Expired
-    }
-
-    return payload;
+    const res = await fetch('https://auth.dunhas.com/api/auth/me', {
+      headers: { Authorization: `Bearer ${rawToken}` },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean; user?: DunhasAuthUser };
+    if (!data?.ok || !data.user?.id || data.user.status === 'blocked') return null;
+    return data.user;
   } catch {
     return null;
   }
 }
 
-export function parseCookies(cookieHeader: string | null): Record<string, string> {
-  if (!cookieHeader) return {};
-  const list: Record<string, string> = {};
-  cookieHeader.split(';').forEach((cookie) => {
-    const parts = cookie.split('=');
-    const name = parts.shift()?.trim();
-    if (name) {
-      list[name] = decodeURIComponent(parts.join('='));
+const PROFILE_SELECT =
+  'SELECT id, household_id, auth_user_id, full_name, nickname, email, avatar_url, role, is_system_manager, is_active FROM profiles';
+
+export async function resolveAuthContext(
+  request: Request,
+  env: AppEnv
+): Promise<AuthContext | null> {
+  const authUser = await verifyDunhasAuthUser(request, env);
+  if (!authUser) return null;
+
+  let profile = await env.DB.prepare(`${PROFILE_SELECT} WHERE auth_user_id = ? LIMIT 1`)
+    .bind(authUser.id)
+    .first<HouseProfileRow>();
+
+  if (!profile && authUser.email) {
+    const emailMatch = await env.DB.prepare(
+      `${PROFILE_SELECT} WHERE lower(email) = lower(?) AND auth_user_id IS NULL LIMIT 1`
+    )
+      .bind(authUser.email)
+      .first<HouseProfileRow>();
+
+    if (emailMatch && emailMatch.is_active) {
+      await env.DB.prepare(
+        `UPDATE profiles
+         SET auth_user_id = ?,
+             avatar_url = CASE
+               WHEN avatar_url IS NULL OR avatar_url LIKE '%unsplash.com%'
+               THEN COALESCE(?, avatar_url)
+               ELSE avatar_url
+             END,
+             updated_at = datetime('now')
+         WHERE id = ? AND auth_user_id IS NULL`
+      )
+        .bind(authUser.id, authUser.avatarUrl || null, emailMatch.id)
+        .run();
+
+      profile = await env.DB.prepare(`${PROFILE_SELECT} WHERE id = ? LIMIT 1`)
+        .bind(emailMatch.id)
+        .first<HouseProfileRow>();
+    } else if (emailMatch) {
+      profile = emailMatch;
     }
-  });
-  return list;
+  }
+
+  if (profile && !profile.is_active) {
+    return { authUser, profile, isSystemManager: false, deactivated: true };
+  }
+
+  const isSystemManager =
+    authUser.role === 'admin' ||
+    Boolean(profile?.is_system_manager) ||
+    profile?.role === 'system_manager';
+
+  return {
+    authUser,
+    profile: profile || null,
+    isSystemManager,
+    deactivated: false,
+  };
+}
+
+export async function requireAuth(
+  request: Request,
+  env: AppEnv
+): Promise<{ ctx: AuthContext } | { response: Response }> {
+  if (!env.DB) {
+    return { response: jsonResponse({ error: 'Database binding DB is not configured' }, 500) };
+  }
+  const ctx = await resolveAuthContext(request, env);
+  if (!ctx) {
+    return { response: jsonResponse({ error: 'Authentication required' }, 401) };
+  }
+  if (ctx.deactivated) {
+    return { response: jsonResponse({ error: 'Account has been deactivated' }, 403) };
+  }
+  return { ctx };
+}
+
+export function canAccessHousehold(ctx: AuthContext, householdId?: string | null): boolean {
+  if (ctx.isSystemManager) return true;
+  return Boolean(householdId && ctx.profile?.household_id === householdId);
+}
+
+export function canAdminHousehold(ctx: AuthContext, householdId?: string | null): boolean {
+  if (ctx.isSystemManager) return true;
+  return Boolean(
+    householdId &&
+      ctx.profile?.household_id === householdId &&
+      ctx.profile?.role === 'admin'
+  );
+}
+
+export function isSafeStoredFilePath(path: unknown): boolean {
+  if (path === null || path === undefined || path === '') return true;
+  if (typeof path !== 'string') return false;
+  if (path.startsWith('/api/files/') && !path.includes('..')) {
+    return true;
+  }
+  return /^data:(image\/(jpeg|jpg|png|webp|gif)|application\/pdf);base64,[A-Za-z0-9+/=]+$/i.test(
+    path
+  );
+}
+
+export function isValidDiscordWebhookUrl(url: unknown): boolean {
+  if (typeof url !== 'string') return false;
+  return /^https:\/\/(discord\.com|discordapp\.com)\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+$/.test(
+    url.trim()
+  );
+}
+
+export function generateSecureInviteCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  let suffix = '';
+  for (let i = 0; i < bytes.length; i++) {
+    suffix += alphabet[bytes[i] % alphabet.length];
+  }
+  return `HOUSE-${suffix}`;
+}
+
+export function timingSafeEqualStr(a: string, b: string): boolean {
+  const encoder = new TextEncoder();
+  const bytesA = encoder.encode(a);
+  const bytesB = encoder.encode(b);
+  const maxLen = Math.max(bytesA.length, bytesB.length, 1);
+  const bufA = new Uint8Array(maxLen);
+  const bufB = new Uint8Array(maxLen);
+  bufA.set(bytesA);
+  bufB.set(bytesB);
+
+  const subtle = crypto.subtle as unknown as {
+    timingSafeEqual?: (x: BufferSource, y: BufferSource) => boolean;
+  };
+  let equal = bytesA.length === bytesB.length;
+  if (typeof subtle.timingSafeEqual === 'function') {
+    equal = subtle.timingSafeEqual(bufA, bufB) && equal;
+  } else {
+    let diff = bytesA.length ^ bytesB.length;
+    for (let i = 0; i < maxLen; i++) {
+      diff |= bufA[i] ^ bufB[i];
+    }
+    equal = diff === 0;
+  }
+  return equal;
 }

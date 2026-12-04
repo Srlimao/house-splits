@@ -2,20 +2,14 @@ export const MAX_INLINE_DATA_URL_CHARS = 900_000;
 
 export async function resolveBillHouseholdId(
   db: D1Database,
-  requestedHouseholdId: string | undefined
+  requestedHouseholdId: string | undefined | null
 ): Promise<string | null> {
-  if (requestedHouseholdId) {
-    const houseExists = await db
-      .prepare('SELECT id FROM households WHERE id = ?')
-      .bind(requestedHouseholdId)
-      .first();
-    if (houseExists) return requestedHouseholdId;
-  }
-
-  const fallbackHouse = await db
-    .prepare('SELECT id FROM households ORDER BY created_at ASC LIMIT 1')
+  if (!requestedHouseholdId) return null;
+  const houseExists = await db
+    .prepare('SELECT id FROM households WHERE id = ?')
+    .bind(requestedHouseholdId)
     .first();
-  return (fallbackHouse?.id as string) || null;
+  return houseExists ? requestedHouseholdId : null;
 }
 
 export async function resolveBillCategoryId(
@@ -26,8 +20,8 @@ export async function resolveBillCategoryId(
   const categoryId = requestedCategoryId || '';
   if (categoryId) {
     const catExists = await db
-      .prepare('SELECT id FROM bill_categories WHERE id = ?')
-      .bind(categoryId)
+      .prepare('SELECT id FROM bill_categories WHERE id = ? AND household_id = ?')
+      .bind(categoryId, householdId)
       .first();
     if (catExists) return categoryId;
   }
@@ -68,14 +62,15 @@ export async function resolveBillCategoryId(
 export async function resolveBillCreatorId(
   db: D1Database,
   householdId: string,
-  requestedCreatedBy: string | undefined
+  requestedCreatedBy: string | undefined | null
 ): Promise<string | null> {
-  if (!requestedCreatedBy) return null;
-  const profileExists = await db
-    .prepare('SELECT id FROM profiles WHERE id = ?')
-    .bind(requestedCreatedBy)
-    .first();
-  if (profileExists) return requestedCreatedBy;
+  if (requestedCreatedBy) {
+    const profileExists = await db
+      .prepare('SELECT id FROM profiles WHERE id = ? AND household_id = ?')
+      .bind(requestedCreatedBy, householdId)
+      .first();
+    if (profileExists) return requestedCreatedBy;
+  }
 
   const adminProfile = await db
     .prepare('SELECT id FROM profiles WHERE household_id = ? AND role = "admin" LIMIT 1')
@@ -101,18 +96,18 @@ export async function insertBillSplitsInDb(
 
   for (const split of splits) {
     let splitProfileId = split.profileId;
-    const pExists = await db
-      .prepare('SELECT id FROM profiles WHERE id = ?')
-      .bind(splitProfileId)
-      .first();
-
-    if (!pExists) {
-      if ((splitProfileId === 'user-admin' || !splitProfileId) && adminId) {
-        splitProfileId = adminId;
-      } else {
-        continue;
-      }
+    if (splitProfileId === 'user-admin' && adminId) {
+      splitProfileId = adminId;
     }
+
+    if (!splitProfileId) continue;
+
+    // Strictly ensure split profile belongs to the bill's household
+    const pExists = await db
+      .prepare('SELECT id FROM profiles WHERE id = ? AND household_id = ?')
+      .bind(splitProfileId, householdId)
+      .first();
+    if (!pExists) continue;
 
     const splitId = split.id || crypto.randomUUID();
     const amount = Number(split.amountDue !== undefined ? split.amountDue : split.amount || 0) || 0;
@@ -154,4 +149,74 @@ export async function insertBillSplitsInDb(
   }
 
   return insertedSplits;
+}
+
+export async function updateSingleSplitInDb(
+  db: D1Database,
+  billId: string,
+  splitUpdate: Record<string, any>
+): Promise<void> {
+  const {
+    profileId,
+    status,
+    paidAt,
+    markedPaidAt,
+    confirmedAt,
+    confirmedPaidAt,
+    notes,
+    resetTimestamps,
+  } = splitUpdate;
+
+  if (status === 'pending' || resetTimestamps) {
+    await db
+      .prepare(
+        `UPDATE bill_splits
+         SET status = 'pending',
+             paid_at = NULL,
+             confirmed_at = NULL,
+             notes = COALESCE(?, notes)
+         WHERE bill_id = ? AND profile_id = ?`
+      )
+      .bind(notes || null, billId, profileId)
+      .run();
+  } else if (status === 'confirmed_by_admin') {
+    const nowIso = new Date().toISOString();
+    await db
+      .prepare(
+        `UPDATE bill_splits
+         SET status = 'confirmed_by_admin',
+             paid_at = COALESCE(?, paid_at, ?),
+             confirmed_at = ?,
+             notes = COALESCE(?, notes)
+         WHERE bill_id = ? AND profile_id = ?`
+      )
+      .bind(
+        markedPaidAt || paidAt || null,
+        nowIso,
+        confirmedPaidAt || confirmedAt || nowIso,
+        notes || null,
+        billId,
+        profileId
+      )
+      .run();
+  } else {
+    await db
+      .prepare(
+        `UPDATE bill_splits
+         SET status = COALESCE(?, status),
+             paid_at = COALESCE(?, paid_at),
+             confirmed_at = ?,
+             notes = COALESCE(?, notes)
+         WHERE bill_id = ? AND profile_id = ?`
+      )
+      .bind(
+        status || null,
+        markedPaidAt || paidAt || null,
+        confirmedPaidAt || confirmedAt || null,
+        notes || null,
+        billId,
+        profileId
+      )
+      .run();
+  }
 }

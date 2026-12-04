@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { HouseholdProvider, useHousehold } from './context/HouseholdContext';
 import { Navbar } from './components/layout/Navbar';
 import { MobileNav } from './components/layout/MobileNav';
@@ -30,12 +30,21 @@ const MainAppContent: React.FC = () => {
     setInspectingHouseholdId,
   } = useHousehold();
   const [activeTab, setActiveTab] = useState<'dashboard' | 'bills' | 'splits' | 'rules' | 'settings'>('dashboard');
+  const [showSystemPortal, setShowSystemPortal] = useState(false);
 
   // Modals state
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isPaymentInfoOpen, setIsPaymentInfoOpen] = useState(false);
   const [isRoommatesOpen, setIsRoommatesOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isSystemManager) {
+      setShowSystemPortal(false);
+    } else if (!currentUser?.householdId && !inspectingHouseholdId) {
+      setShowSystemPortal(true);
+    }
+  }, [isSystemManager, currentUser?.householdId, inspectingHouseholdId]);
 
   // 1. Loading splash screen while session is being verified
   if (isAuthLoading) {
@@ -54,9 +63,21 @@ const MainAppContent: React.FC = () => {
     return <AuthScreen />;
   }
 
-  // 3. System Manager Portal: Show system management if user is system manager
-  if (isSystemManager && !inspectingHouseholdId) {
-    return <SystemManagerPortal onInspectHousehold={(hId) => setInspectingHouseholdId(hId)} />;
+  // 3. System Manager Portal: Show system management if user is system manager and portal is open (or no home attached)
+  if (isSystemManager && (showSystemPortal || (!currentUser.householdId && !inspectingHouseholdId))) {
+    return (
+      <SystemManagerPortal
+        onInspectHousehold={(hId) => {
+          setInspectingHouseholdId(hId);
+          setShowSystemPortal(false);
+        }}
+        canExitPortal={Boolean(currentUser.householdId)}
+        onExitPortal={() => {
+          setInspectingHouseholdId(null);
+          setShowSystemPortal(false);
+        }}
+      />
+    );
   }
 
   const isAdmin = activeProfile.role === 'admin' || isSystemManager;
@@ -77,7 +98,10 @@ const MainAppContent: React.FC = () => {
             <span>⚡ System Manager Preview: Viewing household "{household.name}"</span>
           </span>
           <button
-            onClick={() => setInspectingHouseholdId(null)}
+            onClick={() => {
+              setInspectingHouseholdId(null);
+              setShowSystemPortal(true);
+            }}
             className="flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
@@ -91,6 +115,7 @@ const MainAppContent: React.FC = () => {
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenScanner={() => setIsScannerOpen(true)}
         onOpenRoommates={() => setIsRoommatesOpen(true)}
+        onOpenSystemPortal={() => setShowSystemPortal(true)}
       />
 
       {/* Main Container */}

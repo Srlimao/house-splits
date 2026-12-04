@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 
 interface PushAndWebhookSettingsSectionProps {
+  isAdmin: boolean;
   isPushSupported: boolean;
   isPushSubscribed: boolean;
   pushLoading: boolean;
@@ -22,6 +23,7 @@ interface PushAndWebhookSettingsSectionProps {
 }
 
 export const PushAndWebhookSettingsSection: React.FC<PushAndWebhookSettingsSectionProps> = ({
+  isAdmin,
   isPushSupported,
   isPushSubscribed,
   pushLoading,
@@ -128,47 +130,49 @@ export const PushAndWebhookSettingsSection: React.FC<PushAndWebhookSettingsSecti
         )}
       </div>
 
-      <div className="p-4 rounded-xl bg-zinc-950/60 border border-zinc-800 space-y-3">
-        <div className="flex items-center gap-2">
-          <span className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-            <Bell className="w-4 h-4" />
-          </span>
-          <span className="text-xs font-bold text-zinc-200 uppercase tracking-wider">
-            Chat Notification Webhook
-          </span>
-        </div>
+      {isAdmin && (
+        <div className="p-4 rounded-xl bg-zinc-950/60 border border-zinc-800 space-y-3">
+          <div className="flex items-center gap-2">
+            <span className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
+              <Bell className="w-4 h-4" />
+            </span>
+            <span className="text-xs font-bold text-zinc-200 uppercase tracking-wider">
+              Chat Notification Webhook
+            </span>
+          </div>
 
-        <div className="flex items-center gap-2">
-          <input
-            type="url"
-            value={discordUrl}
-            onChange={(e) => onDiscordUrlChange(e.target.value)}
-            placeholder="https://discord.com/api/webhooks/..."
-            className="flex-1 bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-brand-500"
-          />
-          <button
-            type="button"
-            onClick={onTestWebhook}
-            disabled={webhookTesting || !discordUrl}
-            className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-200 text-xs font-semibold border border-zinc-700 transition-colors"
-          >
-            {webhookTesting ? 'Testing...' : 'Test Webhook'}
-          </button>
-        </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="url"
+              value={discordUrl}
+              onChange={(e) => onDiscordUrlChange(e.target.value)}
+              placeholder="https://discord.com/api/webhooks/..."
+              className="flex-1 bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-brand-500"
+            />
+            <button
+              type="button"
+              onClick={onTestWebhook}
+              disabled={webhookTesting || !discordUrl}
+              className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-200 text-xs font-semibold border border-zinc-700 transition-colors"
+            >
+              {webhookTesting ? 'Testing...' : 'Test Webhook'}
+            </button>
+          </div>
 
-        {webhookStatus === 'success' && (
-          <p className="text-xs text-emerald-400 flex items-center gap-1 font-semibold">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>Test notification posted to Discord!</span>
-          </p>
-        )}
-        {webhookStatus === 'error' && (
-          <p className="text-xs text-rose-400 flex items-center gap-1">
-            <AlertCircle className="w-3.5 h-3.5" />
-            <span>Could not send notification. Check the URL.</span>
-          </p>
-        )}
-      </div>
+          {webhookStatus === 'success' && (
+            <p className="text-xs text-emerald-400 flex items-center gap-1 font-semibold">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Test notification posted to Discord!</span>
+            </p>
+          )}
+          {webhookStatus === 'error' && (
+            <p className="text-xs text-rose-400 flex items-center gap-1">
+              <AlertCircle className="w-3.5 h-3.5" />
+              <span>Could not send notification. Check the URL.</span>
+            </p>
+          )}
+        </div>
+      )}
     </>
   );
 };

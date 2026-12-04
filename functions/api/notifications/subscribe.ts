@@ -1,27 +1,31 @@
-interface Env {
-  DB: D1Database;
-}
+import { AppEnv, jsonResponse, requireAuth } from '../_auth';
+import { isAllowedPushEndpoint } from '../_webpush';
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
+export const onRequestPost: PagesFunction<AppEnv> = async (context) => {
   try {
+    const auth = await requireAuth(context.request, context.env);
+    if ('response' in auth) return auth.response;
+    const { ctx } = auth;
     const { request, env } = context;
-    if (!env.DB) return new Response(JSON.stringify({ error: 'DB not available' }), { status: 500 });
 
-    const body = (await request.json()) as any;
-    const { profileId, householdId, subscription } = body;
-
-    if (!subscription || !subscription.endpoint || !subscription.keys?.p256dh || !subscription.keys?.auth) {
-      return new Response(JSON.stringify({ error: 'Invalid push subscription payload' }), { status: 400 });
+    if (!ctx.profile) {
+      return jsonResponse({ error: 'A household profile is required to enable notifications' }, 403);
     }
 
-    if (!profileId) {
-      return new Response(JSON.stringify({ error: 'profileId is required' }), { status: 400 });
+    const body = (await request.json().catch(() => ({}))) as any;
+    const { subscription } = body;
+
+    if (!subscription || !subscription.endpoint || !subscription.keys?.p256dh || !subscription.keys?.auth) {
+      return jsonResponse({ error: 'Invalid push subscription payload' }, 400);
+    }
+
+    if (!isAllowedPushEndpoint(subscription.endpoint)) {
+      return jsonResponse({ error: 'Unsupported push endpoint origin' }, 400);
     }
 
     const id = crypto.randomUUID();
-    const userAgent = request.headers.get('user-agent') || 'Android / Mobile Device';
+    const userAgent = (request.headers.get('user-agent') || 'Browser / PWA').slice(0, 250);
 
-    // Insert or replace subscription for this endpoint
     await env.DB.prepare(
       `INSERT INTO push_subscriptions (id, profile_id, household_id, endpoint, p256dh, auth, user_agent, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
@@ -35,8 +39,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     )
       .bind(
         id,
-        profileId,
-        householdId || null,
+        ctx.profile.id,
+        ctx.profile.household_id || null,
         subscription.endpoint,
         subscription.keys.p256dh,
         subscription.keys.auth,
@@ -44,36 +48,38 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       )
       .run();
 
-    return new Response(JSON.stringify({ success: true }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ success: true }, 200);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Error saving subscription';
-    return new Response(JSON.stringify({ error: msg }), { status: 500 });
+    return jsonResponse({ error: msg }, 500);
   }
 };
 
-export const onRequestDelete: PagesFunction<Env> = async (context) => {
+export const onRequestDelete: PagesFunction<AppEnv> = async (context) => {
   try {
+    const auth = await requireAuth(context.request, context.env);
+    if ('response' in auth) return auth.response;
+    const { ctx } = auth;
     const { request, env } = context;
-    if (!env.DB) return new Response(JSON.stringify({ error: 'DB not available' }), { status: 500 });
 
-    const body = (await request.json()) as any;
-    const { endpoint } = body;
-
-    if (!endpoint) {
-      return new Response(JSON.stringify({ error: 'endpoint is required' }), { status: 400 });
+    if (!ctx.profile) {
+      return jsonResponse({ error: 'Profile required' }, 403);
     }
 
-    await env.DB.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').bind(endpoint).run();
+    const body = (await request.json().catch(() => ({}))) as any;
+    const { endpoint } = body;
 
-    return new Response(JSON.stringify({ success: true }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    if (!endpoint || typeof endpoint !== 'string') {
+      return jsonResponse({ error: 'endpoint is required' }, 400);
+    }
+
+    await env.DB.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND profile_id = ?')
+      .bind(endpoint, ctx.profile.id)
+      .run();
+
+    return jsonResponse({ success: true }, 200);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Error removing subscription';
-    return new Response(JSON.stringify({ error: msg }), { status: 500 });
+    return jsonResponse({ error: msg }, 500);
   }
 };

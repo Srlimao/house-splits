@@ -1,14 +1,70 @@
-interface Env {
-  DB: D1Database;
-}
+import {
+  AppEnv,
+  canAccessHousehold,
+  canAdminHousehold,
+  isSafeStoredFilePath,
+  jsonResponse,
+  requireAuth,
+} from '../_auth';
+import {
+  MAX_INLINE_DATA_URL_CHARS,
+  insertBillSplitsInDb,
+  updateSingleSplitInDb,
+} from '../_billDbHelpers';
+import { notifyPaymentMadeServer } from '../_webhooksServer';
 
-export const onRequestPut: PagesFunction<Env> = async (context) => {
+const ADMIN_BILL_FIELDS = [
+  'paidToProvider',
+  'paidToProviderAt',
+  'totalAmount',
+  'providerName',
+  'dueDate',
+  'invoiceNumber',
+  'filePath',
+  'fileName',
+  'fileType',
+  'fileDataUrl',
+  'splits',
+];
+
+export const onRequestPut: PagesFunction<AppEnv> = async (context) => {
   try {
+    const auth = await requireAuth(context.request, context.env);
+    if ('response' in auth) return auth.response;
+    const { ctx } = auth;
     const { params, request, env } = context;
     const billId = params.id as string;
-    const body = (await request.json()) as any;
 
-    if (!env.DB) return new Response(JSON.stringify({ error: 'DB not available' }), { status: 500 });
+    const existingBill = await env.DB.prepare(
+      'SELECT id, household_id, provider_name, currency FROM bills WHERE id = ?'
+    )
+      .bind(billId)
+      .first<{ id: string; household_id: string; provider_name: string; currency: string }>();
+
+    if (!existingBill) {
+      return jsonResponse({ error: 'Bill not found' }, 404);
+    }
+
+    if (!canAccessHousehold(ctx, existingBill.household_id)) {
+      return jsonResponse({ error: 'Access denied for this bill' }, 403);
+    }
+
+    const body = (await request.json().catch(() => ({}))) as Record<string, any>;
+    const isAdmin = canAdminHousehold(ctx, existingBill.household_id);
+
+    if (!isAdmin) {
+      const hasAdminFields = ADMIN_BILL_FIELDS.some((key) => body[key] !== undefined);
+      if (hasAdminFields || !body.splitUpdate) {
+        return jsonResponse({ error: 'Household admin privileges required' }, 403);
+      }
+      const { profileId, status } = body.splitUpdate;
+      if (!ctx.profile || profileId !== ctx.profile.id || status !== 'paid_to_admin') {
+        return jsonResponse(
+          { error: 'Members can only mark their own split share as paid to admin' },
+          403
+        );
+      }
+    }
 
     if (body.paidToProvider !== undefined) {
       await env.DB.prepare(
@@ -22,7 +78,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
       await env.DB.prepare(
         'UPDATE bills SET total_amount = ?, updated_at = datetime("now") WHERE id = ?'
       )
-        .bind(body.totalAmount, billId)
+        .bind(Number(body.totalAmount) || 0, billId)
         .run();
     }
 
@@ -30,7 +86,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
       await env.DB.prepare(
         'UPDATE bills SET provider_name = ?, updated_at = datetime("now") WHERE id = ?'
       )
-        .bind(body.providerName, billId)
+        .bind(String(body.providerName), billId)
         .run();
     }
 
@@ -38,7 +94,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
       await env.DB.prepare(
         'UPDATE bills SET due_date = ?, updated_at = datetime("now") WHERE id = ?'
       )
-        .bind(body.dueDate, billId)
+        .bind(String(body.dueDate), billId)
         .run();
     }
 
@@ -57,8 +113,14 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
       body.fileDataUrl !== undefined
     ) {
       const rawPath = body.filePath || body.fileDataUrl || null;
+      if (!isSafeStoredFilePath(rawPath)) {
+        return jsonResponse({ error: 'Unsupported or unsafe file attachment path' }, 400);
+      }
+
       const isOversizedDataUrl =
-        typeof rawPath === 'string' && rawPath.startsWith('data:') && rawPath.length > 900_000;
+        typeof rawPath === 'string' &&
+        rawPath.startsWith('data:') &&
+        rawPath.length > MAX_INLINE_DATA_URL_CHARS;
       const safeFilePath = isOversizedDataUrl ? null : rawPath || null;
       const fileType = body.fileType || null;
       const fileName =
@@ -86,133 +148,71 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
       }
     }
 
-    // Replace full splits array if provided
     if (body.splits && Array.isArray(body.splits)) {
-      // Find admin profile for fallback mapping if needed
-      const admin = await env.DB.prepare(
-        'SELECT p.id FROM profiles p JOIN bills b ON b.household_id = p.household_id WHERE b.id = ? AND p.role = "admin" LIMIT 1'
-      ).bind(billId).first();
-      const adminId = admin?.id as string | undefined;
-
-      // Delete existing splits for this bill
       await env.DB.prepare('DELETE FROM bill_splits WHERE bill_id = ?').bind(billId).run();
-
-      for (const split of body.splits) {
-        let splitProfileId = split.profileId;
-        const pExists = await env.DB.prepare('SELECT id FROM profiles WHERE id = ?').bind(splitProfileId).first();
-
-        if (!pExists) {
-          if ((splitProfileId === 'user-admin' || !splitProfileId) && adminId) {
-            splitProfileId = adminId;
-          } else {
-            continue;
-          }
-        }
-
-        const splitId = split.id || crypto.randomUUID();
-        const amount = Number(split.amountDue !== undefined ? split.amountDue : (split.amount || 0)) || 0;
-        const percentage = Number(split.percentage) || 0;
-
-        await env.DB.prepare(
-          `INSERT OR REPLACE INTO bill_splits (
-            id, bill_id, profile_id, amount, percentage, status, paid_at, confirmed_at, notes
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-          .bind(
-            splitId,
-            billId,
-            splitProfileId,
-            amount,
-            percentage,
-            split.status || 'pending',
-            split.markedPaidAt || split.paidAt || null,
-            split.confirmedPaidAt || split.confirmedAt || null,
-            split.notes || null
-          )
-          .run();
-      }
+      await insertBillSplitsInDb(env.DB, billId, existingBill.household_id, body.splits);
     }
 
     if (body.splitUpdate) {
-      const { profileId, status, paidAt, markedPaidAt, confirmedAt, confirmedPaidAt, notes, resetTimestamps } = body.splitUpdate;
-      
-      if (status === 'pending' || resetTimestamps) {
-        await env.DB.prepare(
-          `UPDATE bill_splits 
-           SET status = 'pending', 
-               paid_at = NULL, 
-               confirmed_at = NULL,
-               notes = COALESCE(?, notes)
-           WHERE bill_id = ? AND profile_id = ?`
-        )
-          .bind(notes || null, billId, profileId)
-          .run();
-      } else if (status === 'confirmed_by_admin') {
-        const nowIso = new Date().toISOString();
-        await env.DB.prepare(
-          `UPDATE bill_splits 
-           SET status = 'confirmed_by_admin', 
-               paid_at = COALESCE(?, paid_at, ?), 
-               confirmed_at = ?,
-               notes = COALESCE(?, notes)
-           WHERE bill_id = ? AND profile_id = ?`
-        )
-          .bind(
-            markedPaidAt || paidAt || null,
-            nowIso,
-            confirmedPaidAt || confirmedAt || nowIso,
-            notes || null,
-            billId,
-            profileId
-          )
-          .run();
-      } else {
-        await env.DB.prepare(
-          `UPDATE bill_splits 
-           SET status = COALESCE(?, status), 
-               paid_at = COALESCE(?, paid_at), 
-               confirmed_at = ?,
-               notes = COALESCE(?, notes)
-           WHERE bill_id = ? AND profile_id = ?`
-        )
-          .bind(
-            status || null,
-            markedPaidAt || paidAt || null,
-            confirmedPaidAt || confirmedAt || null,
-            notes || null,
-            billId,
-            profileId
-          )
-          .run();
+      await updateSingleSplitInDb(env.DB, billId, body.splitUpdate);
+
+      if (body.splitUpdate.status === 'paid_to_admin') {
+        const [payerRow, splitRow] = await Promise.all([
+          env.DB.prepare('SELECT full_name, email FROM profiles WHERE id = ?')
+            .bind(body.splitUpdate.profileId)
+            .first<{ full_name: string; email: string }>(),
+          env.DB.prepare('SELECT amount FROM bill_splits WHERE bill_id = ? AND profile_id = ?')
+            .bind(billId, body.splitUpdate.profileId)
+            .first<{ amount: number }>(),
+        ]);
+
+        if (payerRow) {
+          context.waitUntil(
+            notifyPaymentMadeServer(
+              env.DB,
+              existingBill.household_id,
+              payerRow.full_name || payerRow.email,
+              Number(splitRow?.amount) || 0,
+              existingBill.currency
+            ).catch(() => {})
+          );
+        }
       }
     }
 
-    return new Response(JSON.stringify({ success: true }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ success: true }, 200);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Error updating bill';
-    return new Response(JSON.stringify({ error: msg }), { status: 500 });
+    return jsonResponse({ error: msg }, 500);
   }
 };
 
-export const onRequestDelete: PagesFunction<Env> = async (context) => {
+export const onRequestDelete: PagesFunction<AppEnv> = async (context) => {
   try {
+    const auth = await requireAuth(context.request, context.env);
+    if ('response' in auth) return auth.response;
+    const { ctx } = auth;
     const { params, env } = context;
     const billId = params.id as string;
 
-    if (!env.DB) return new Response(JSON.stringify({ error: 'DB not available' }), { status: 500 });
+    const existingBill = await env.DB.prepare('SELECT id, household_id FROM bills WHERE id = ?')
+      .bind(billId)
+      .first<{ id: string; household_id: string }>();
+
+    if (!existingBill) {
+      return jsonResponse({ error: 'Bill not found' }, 404);
+    }
+
+    if (!canAdminHousehold(ctx, existingBill.household_id)) {
+      return jsonResponse({ error: 'Household admin privileges required to delete bills' }, 403);
+    }
 
     await env.DB.prepare('DELETE FROM bill_splits WHERE bill_id = ?').bind(billId).run();
     await env.DB.prepare('DELETE FROM bills WHERE id = ?').bind(billId).run();
 
-    return new Response(JSON.stringify({ success: true }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ success: true }, 200);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Error deleting bill';
-    return new Response(JSON.stringify({ error: msg }), { status: 500 });
+    return jsonResponse({ error: msg }, 500);
   }
 };

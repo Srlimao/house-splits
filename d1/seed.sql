@@ -25,8 +25,8 @@ INSERT OR IGNORE INTO bill_categories (id, household_id, name, code, icon, color
 ('cat-internet', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'Internet', 'internet', 'wifi', '#8b5cf6'),
 ('cat-gas', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 'Gas', 'gas', 'flame', '#ef4444');
 
--- 3. Seed Users
--- Admin: w.back93@gmail.com / Password123!
+-- 3. Seed Demo Users (Uses Dunhas Auth SSO; replace emails with your own)
+-- Demo Admin
 INSERT OR IGNORE INTO profiles (
     id,
     household_id,
@@ -39,15 +39,15 @@ INSERT OR IGNORE INTO profiles (
 ) VALUES (
     '7f0f70bd-a63b-47a4-a60e-3a4b7512cd20',
     'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
-    'Willian Backhaus',
-    'w.back93@gmail.com',
-    '73616c745f686f75736573706c697473:e40227fa640d2f13752f6d740d4e200bf738cca624c0604f9bde9ce35cc2663c',
+    'Demo House Admin',
+    'admin@example.com',
+    'dunhas_sso',
     'admin',
     0,
     1
 );
 
--- System Manager: manager@dunhas.com / Manager2026!#
+-- Demo System Manager
 INSERT OR IGNORE INTO profiles (
     id,
     household_id,
@@ -61,8 +61,8 @@ INSERT OR IGNORE INTO profiles (
     'a0e637eb-e349-4e76-875a-45c3ef8ead58',
     NULL,
     'System Manager',
-    'manager@dunhas.com',
-    '73616c745f6d616e616765725f687370:e6868f91706cb9bdf3bc8210cec496d6b08331962b5670f017ec9645193b2990',
+    'sysmanager@example.com',
+    'dunhas_sso',
     'system_manager',
     1,
     1

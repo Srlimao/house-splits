@@ -174,13 +174,15 @@ export const BillCard: React.FC<BillCardProps> = ({
             </span>
           </div>
 
-          <button
-            onClick={onEditSplits}
-            className="p-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-800 text-zinc-300 hover:text-brand-400 border border-zinc-700/60 transition-colors"
-            title="Edit Splits & Details"
-          >
-            <Sliders className="w-4 h-4" />
-          </button>
+          {isAdmin && (
+            <button
+              onClick={onEditSplits}
+              className="p-2 rounded-xl bg-zinc-800/80 hover:bg-zinc-800 text-zinc-300 hover:text-brand-400 border border-zinc-700/60 transition-colors"
+              title="Edit Splits & Details"
+            >
+              <Sliders className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             onClick={onViewDocument}
@@ -222,13 +224,15 @@ export const BillCard: React.FC<BillCardProps> = ({
           <div className="flex items-center justify-between text-xs text-zinc-400 font-semibold uppercase tracking-wider">
             <span>Roommate Breakdown</span>
             <div className="flex items-center gap-3">
-              <button
-                onClick={onEditSplits}
-                className="flex items-center gap-1 text-[11px] font-medium text-brand-400 hover:underline"
-              >
-                <Sliders className="w-3 h-3" />
-                <span>Adjust Shares</span>
-              </button>
+              {isAdmin && (
+                <button
+                  onClick={onEditSplits}
+                  className="flex items-center gap-1 text-[11px] font-medium text-brand-400 hover:underline"
+                >
+                  <Sliders className="w-3 h-3" />
+                  <span>Adjust Shares</span>
+                </button>
+              )}
               {isAdmin && (
                 <button
                   onClick={onTogglePaidToProvider}

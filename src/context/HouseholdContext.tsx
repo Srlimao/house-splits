@@ -8,9 +8,10 @@ import {
   BillSplit,
   SplitStatus,
 } from '../types';
-import { INITIAL_CATEGORIES } from '../lib/initialData';
-import { apiClient } from '../lib/apiClient';
+import { INITIAL_CATEGORIES, INITIAL_HOUSEHOLD } from '../lib/initialData';
+import { apiClient, DunhasHubSessionUser } from '../lib/apiClient';
 import {
+  LS_BILLS_KEY,
   LS_RULES_KEY,
   LS_HOUSE_KEY,
   safeSetLocalStorage,
@@ -55,11 +56,15 @@ interface HouseholdContextType {
   updateHousehold: (updated: Partial<Household>) => void;
   addProfile: (profile: Omit<Profile, 'id' | 'householdId'>) => Profile;
   updateProfile: (id: string, updates: Partial<Profile>) => void;
+  linkProfileAccount: (profileId: string, authUserId: string | null) => Promise<void>;
   removeProfile: (id: string) => Promise<void>;
   regenerateInviteCode: () => string;
+  authUser: DunhasHubSessionUser | null;
   currentUser: AuthUser | null;
+  needsHouseholdJoin: boolean;
   isAuthLoading: boolean;
   isSystemManager: boolean;
+  refreshSession: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -74,12 +79,15 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [inspectingHouseholdId, setInspectingHouseholdId] = useState<string | null>(null);
 
   const {
+    authUser,
     currentUser,
+    needsHouseholdJoin,
     isAuthLoading,
     isSystemManager,
     activeProfile,
     setActiveProfileId,
-    logout,
+    refreshSession,
+    logout: authLogout,
   } = useAuthSessionState(profiles, household.id);
 
   useHouseholdSync({
@@ -105,19 +113,24 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   useEffect(() => {
     safeRemoveLocalStorage('housesplits_profiles_v1');
+    safeRemoveLocalStorage('housesplits_token');
+    safeRemoveLocalStorage('housesplits_gemini_key');
   }, []);
 
   useEffect(() => {
+    if (!currentUser) return;
     saveBillsToCache(bills);
-  }, [bills]);
+  }, [bills, currentUser]);
 
   useEffect(() => {
+    if (!currentUser) return;
     safeSetLocalStorage(LS_RULES_KEY, splitRules);
-  }, [splitRules]);
+  }, [splitRules, currentUser]);
 
   useEffect(() => {
+    if (!currentUser) return;
     safeSetLocalStorage(LS_HOUSE_KEY, household);
-  }, [household]);
+  }, [household, currentUser]);
 
   const updateSplitRules = (
     categoryId: string,
@@ -153,10 +166,13 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const regenerateInviteCode = (): string => {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let code = 'HOUSE-';
-    for (let i = 0; i < 4; i++) {
-      code += chars.charAt(Math.floor(Math.random() * chars.length));
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    let suffix = '';
+    for (let i = 0; i < bytes.length; i++) {
+      suffix += chars.charAt(bytes[i] % chars.length);
     }
+    const code = `HOUSE-${suffix}`;
     updateHousehold({ inviteCode: code });
     return code;
   };
@@ -174,6 +190,7 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         email: newMember.email,
         role: newMember.role || 'member',
         avatar_url: newMember.avatarUrl,
+        auth_user_id: newMember.authUserId ?? null,
       })
       .catch((err) => console.warn('Could not persist profile to D1:', err));
 
@@ -184,6 +201,13 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const updateProfile = (id: string, updates: Partial<Profile>) => {
     setProfiles((prev) => prev.map((p) => (p.id === id ? { ...p, ...updates } : p)));
     apiClient.profiles.update(id, updates).catch(() => {});
+  };
+
+  const linkProfileAccount = async (profileId: string, authUserId: string | null) => {
+    await apiClient.profiles.update(profileId, { auth_user_id: authUserId });
+    setProfiles((prev) =>
+      prev.map((p) => (p.id === profileId ? { ...p, authUserId } : p))
+    );
   };
 
   const removeProfile = async (id: string) => {
@@ -206,6 +230,19 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
 
+  const logout = async () => {
+    safeRemoveLocalStorage(LS_BILLS_KEY);
+    safeRemoveLocalStorage(LS_HOUSE_KEY);
+    safeRemoveLocalStorage(LS_RULES_KEY);
+    safeRemoveLocalStorage('housesplits_token');
+    safeRemoveLocalStorage('housesplits_gemini_key');
+    setBills([]);
+    setProfiles([]);
+    setHousehold(INITIAL_HOUSEHOLD);
+    setInspectingHouseholdId(null);
+    await authLogout();
+  };
+
   return (
     <HouseholdContext.Provider
       value={{
@@ -223,11 +260,15 @@ export const HouseholdProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         updateHousehold,
         addProfile,
         updateProfile,
+        linkProfileAccount,
         removeProfile,
         regenerateInviteCode,
+        authUser,
         currentUser,
+        needsHouseholdJoin,
         isAuthLoading,
         isSystemManager,
+        refreshSession,
         logout,
       }}
     >

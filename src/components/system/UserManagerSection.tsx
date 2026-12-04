@@ -1,20 +1,14 @@
 import React, { useState } from 'react';
-import {
-  Users,
-  Search,
-  Shield,
-  Trash2,
-  Check,
-  Loader2,
-  AlertTriangle,
-} from 'lucide-react';
-import { apiClient } from '../../lib/apiClient';
+import { Search, Shield, Trash2, Check, Loader2, AlertTriangle } from 'lucide-react';
+import { apiClient, HubUserAccount } from '../../lib/apiClient';
 import { DbHousehold } from './HouseholdManagerSection';
+import { AccountLinkSelector } from '../roommates/AccountLinkSelector';
 import { UserRole } from '../../types';
 
 export interface DbProfile {
   id: string;
   household_id: string | null;
+  auth_user_id?: string | null;
   full_name: string;
   email: string;
   role: UserRole;
@@ -27,6 +21,7 @@ export interface DbProfile {
 interface UserManagerSectionProps {
   profiles: DbProfile[];
   households: DbHousehold[];
+  hubUsers: HubUserAccount[];
   onRefresh: () => void;
   currentUserId?: string;
 }
@@ -34,6 +29,7 @@ interface UserManagerSectionProps {
 export const UserManagerSection: React.FC<UserManagerSectionProps> = ({
   profiles,
   households,
+  hubUsers,
   onRefresh,
   currentUserId,
 }) => {
@@ -52,21 +48,15 @@ export const UserManagerSection: React.FC<UserManagerSectionProps> = ({
   const handleRoleChange = async (profileId: string, newRole: UserRole) => {
     setUpdatingId(profileId);
     setError(null);
-
     try {
       const isSys = newRole === 'system_manager';
-      const updates: any = { role: newRole, is_system_manager: isSys };
-      if (isSys) {
-        updates.household_id = null;
-      }
-
+      const updates: Record<string, unknown> = { role: newRole, is_system_manager: isSys };
+      if (isSys) updates.household_id = null;
       await apiClient.profiles.update(profileId, updates);
-
       showNotification(`Updated role to ${newRole}${isSys ? ' (unbound from household)' : ''}`);
       onRefresh();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to update role';
-      setError(msg);
+      setError(err instanceof Error ? err.message : 'Failed to update role');
     } finally {
       setUpdatingId(null);
     }
@@ -81,43 +71,44 @@ export const UserManagerSection: React.FC<UserManagerSectionProps> = ({
 
     setUpdatingId(profileId);
     setError(null);
-
     try {
       const targetHouseId = newHouseId === 'none' ? null : newHouseId;
-      const updates = { household_id: targetHouseId };
-
-      await apiClient.profiles.update(profileId, updates);
-
+      await apiClient.profiles.update(profileId, { household_id: targetHouseId });
       showNotification('Household reassigned');
       onRefresh();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to reassign household';
-      setError(msg);
+      setError(err instanceof Error ? err.message : 'Failed to reassign household');
     } finally {
       setUpdatingId(null);
     }
   };
 
+  const handleLinkAccount = async (profileId: string, authUserId: string | null) => {
+    setError(null);
+    try {
+      await apiClient.profiles.update(profileId, { auth_user_id: authUserId });
+      showNotification(authUserId ? 'Linked Google account' : 'Unlinked Google account');
+      onRefresh();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to link Google account');
+    }
+  };
+
   const handleDeleteUser = async (p: DbProfile) => {
     if (p.id === currentUserId) {
-      alert('You cannot delete your own active manager account.');
+      setError('You cannot delete your own active manager account.');
       return;
     }
-
-    if (!window.confirm(`Are you sure you want to permanently delete "${p.full_name}" (${p.email})?`)) {
-      return;
-    }
+    if (!window.confirm(`Permanently delete "${p.full_name}" (${p.email})?`)) return;
 
     setDeletingId(p.id);
     setError(null);
-
     try {
       await apiClient.profiles.delete(p.id);
       showNotification(`Removed user ${p.full_name}`);
       onRefresh();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to delete user';
-      setError(msg);
+      setError(err instanceof Error ? err.message : 'Failed to delete user');
     } finally {
       setDeletingId(null);
     }
@@ -150,7 +141,6 @@ export const UserManagerSection: React.FC<UserManagerSectionProps> = ({
         </div>
       )}
 
-      {/* Filter and Search Bar */}
       <div className="flex flex-col sm:flex-row items-center gap-3">
         <div className="relative flex-1 w-full">
           <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -178,13 +168,13 @@ export const UserManagerSection: React.FC<UserManagerSectionProps> = ({
         </select>
       </div>
 
-      {/* Users Table */}
       <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-zinc-950/70 border-b border-zinc-800 text-zinc-400 font-semibold uppercase text-[10px] tracking-wider">
               <tr>
                 <th className="py-3 px-4">User</th>
+                <th className="py-3 px-4">Linked Auth Account</th>
                 <th className="py-3 px-4">Household</th>
                 <th className="py-3 px-4">Role / Type</th>
                 <th className="py-3 px-4 text-right">Actions</th>
@@ -193,7 +183,7 @@ export const UserManagerSection: React.FC<UserManagerSectionProps> = ({
             <tbody className="divide-y divide-zinc-800/60">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="py-8 text-center text-zinc-500">
+                  <td colSpan={5} className="py-8 text-center text-zinc-500">
                     No users match your filters.
                   </td>
                 </tr>
@@ -217,7 +207,7 @@ export const UserManagerSection: React.FC<UserManagerSectionProps> = ({
                             <div className="flex items-center gap-1.5 font-semibold text-zinc-100">
                               <span>{p.full_name}</span>
                               {isSelf && (
-                                <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-400 text-[9px] font-bold">
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 text-[9px] font-bold">
                                   You
                                 </span>
                               )}
@@ -227,11 +217,22 @@ export const UserManagerSection: React.FC<UserManagerSectionProps> = ({
                         </div>
                       </td>
 
+                      <td className="py-3 px-4 min-w-[240px]">
+                        <AccountLinkSelector
+                          profileId={p.id}
+                          currentAuthUserId={p.auth_user_id}
+                          hubUsers={hubUsers}
+                          onLink={handleLinkAccount}
+                          disabled={isUpdating}
+                          compact
+                        />
+                      </td>
+
                       <td className="py-3 px-4">
                         {isSysManager ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 font-semibold text-[11px]">
                             <Shield className="w-3 h-3" />
-                            Global (Not bound to household)
+                            Global
                           </span>
                         ) : (
                           <select
@@ -271,7 +272,6 @@ export const UserManagerSection: React.FC<UserManagerSectionProps> = ({
                           {isUpdating && <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />}
                         </div>
                       </td>
-
                       <td className="py-3 px-4 text-right">
                         {!isSelf && (
                           <button
@@ -280,11 +280,7 @@ export const UserManagerSection: React.FC<UserManagerSectionProps> = ({
                             className="p-1.5 text-zinc-500 hover:text-rose-400 hover:bg-rose-950/30 rounded-lg transition-colors border border-transparent hover:border-rose-500/20 disabled:opacity-50"
                             title={`Delete user ${p.full_name}`}
                           >
-                            {isDeleting ? (
-                              <Loader2 className="w-4 h-4 animate-spin text-rose-400" />
-                            ) : (
-                              <Trash2 className="w-4 h-4" />
-                            )}
+                            {isDeleting ? <Loader2 className="w-4 h-4 animate-spin text-rose-400" /> : <Trash2 className="w-4 h-4" />}
                           </button>
                         )}
                       </td>

@@ -1,72 +1,127 @@
-interface Env {
-  DB: D1Database;
-}
+import {
+  AppEnv,
+  canAdminHousehold,
+  isValidDiscordWebhookUrl,
+  jsonResponse,
+  requireAuth,
+} from '../_auth';
 
-export const onRequestDelete: PagesFunction<Env> = async (context) => {
+export const onRequestDelete: PagesFunction<AppEnv> = async (context) => {
   try {
+    const auth = await requireAuth(context.request, context.env);
+    if ('response' in auth) return auth.response;
+    const { ctx } = auth;
     const { params, env } = context;
+
+    if (!ctx.isSystemManager) {
+      return jsonResponse({ error: 'Only System Managers can delete households' }, 403);
+    }
+
     const householdId = params.id as string;
+    const exists = await env.DB.prepare('SELECT id FROM households WHERE id = ?')
+      .bind(householdId)
+      .first();
+    if (!exists) {
+      return jsonResponse({ error: 'Household not found' }, 404);
+    }
 
-    if (!env.DB) return new Response(JSON.stringify({ error: 'DB not available' }), { status: 500 });
-
-    // In SQLite, cascade delete bills, categories, and decouple members
     await env.DB.prepare('DELETE FROM bills WHERE household_id = ?').bind(householdId).run();
     await env.DB.prepare('DELETE FROM bill_categories WHERE household_id = ?').bind(householdId).run();
     await env.DB.prepare('UPDATE profiles SET household_id = NULL WHERE household_id = ?').bind(householdId).run();
     await env.DB.prepare('DELETE FROM households WHERE id = ?').bind(householdId).run();
 
-    return new Response(JSON.stringify({ success: true }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ success: true }, 200);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Error deleting household';
-    return new Response(JSON.stringify({ error: msg }), { status: 500 });
+    return jsonResponse({ error: msg }, 500);
   }
 };
 
-export const onRequestPut: PagesFunction<Env> = async (context) => {
+export const onRequestPut: PagesFunction<AppEnv> = async (context) => {
   try {
+    const auth = await requireAuth(context.request, context.env);
+    if ('response' in auth) return auth.response;
+    const { ctx } = auth;
     const { params, request, env } = context;
     const householdId = params.id as string;
-    const updates = (await request.json()) as any;
 
-    if (!env.DB) return new Response(JSON.stringify({ error: 'DB not available' }), { status: 500 });
+    if (!canAdminHousehold(ctx, householdId)) {
+      return jsonResponse({ error: 'Household admin privileges required' }, 403);
+    }
 
-    if (updates.name) {
+    const exists = await env.DB.prepare('SELECT id FROM households WHERE id = ?')
+      .bind(householdId)
+      .first();
+    if (!exists) {
+      return jsonResponse({ error: 'Household not found' }, 404);
+    }
+
+    const updates = (await request.json().catch(() => ({}))) as Record<string, any>;
+
+    if (updates.webhook_settings !== undefined) {
+      let hookObj: Record<string, any> = {};
+      if (typeof updates.webhook_settings === 'string') {
+        try {
+          hookObj = JSON.parse(updates.webhook_settings);
+        } catch {
+          return jsonResponse({ error: 'Invalid webhook_settings JSON' }, 400);
+        }
+      } else if (updates.webhook_settings && typeof updates.webhook_settings === 'object') {
+        hookObj = { ...updates.webhook_settings };
+      }
+
+      const discordUrl = String(hookObj.discordUrl ?? hookObj.discord_url ?? '').trim();
+      if (discordUrl && !isValidDiscordWebhookUrl(discordUrl)) {
+        return jsonResponse(
+          { error: 'Discord webhook URL must be a valid https://discord.com/api/webhooks/... URL' },
+          400
+        );
+      }
+
+      delete hookObj.hasDiscordWebhook;
+      hookObj.discordUrl = discordUrl;
+      hookObj.discord_url = discordUrl;
+
+      await env.DB.prepare(
+        'UPDATE households SET webhook_settings = ?, updated_at = datetime("now") WHERE id = ?'
+      )
+        .bind(JSON.stringify(hookObj), householdId)
+        .run();
+    }
+
+    if (typeof updates.name === 'string' && updates.name.trim()) {
       await env.DB.prepare('UPDATE households SET name = ?, updated_at = datetime("now") WHERE id = ?')
-        .bind(updates.name, householdId)
+        .bind(updates.name.trim(), householdId)
         .run();
     }
-    if (updates.currency) {
+
+    if (typeof updates.currency === 'string' && updates.currency.trim()) {
       await env.DB.prepare('UPDATE households SET currency = ?, updated_at = datetime("now") WHERE id = ?')
-        .bind(updates.currency, householdId)
+        .bind(updates.currency.trim().toUpperCase(), householdId)
         .run();
     }
-    if (updates.invite_code) {
+
+    if (typeof updates.invite_code === 'string' && updates.invite_code.trim()) {
       await env.DB.prepare('UPDATE households SET invite_code = ?, updated_at = datetime("now") WHERE id = ?')
-        .bind(updates.invite_code, householdId)
+        .bind(updates.invite_code.trim().toUpperCase(), householdId)
         .run();
     }
-    if (updates.admin_payment_info) {
-      const infoStr = typeof updates.admin_payment_info === 'string' ? updates.admin_payment_info : JSON.stringify(updates.admin_payment_info);
-      await env.DB.prepare('UPDATE households SET admin_payment_info = ?, updated_at = datetime("now") WHERE id = ?')
+
+    if (updates.admin_payment_info !== undefined) {
+      const infoStr =
+        typeof updates.admin_payment_info === 'string'
+          ? updates.admin_payment_info
+          : JSON.stringify(updates.admin_payment_info);
+      await env.DB.prepare(
+        'UPDATE households SET admin_payment_info = ?, updated_at = datetime("now") WHERE id = ?'
+      )
         .bind(infoStr, householdId)
         .run();
     }
-    if (updates.webhook_settings) {
-      const hookStr = typeof updates.webhook_settings === 'string' ? updates.webhook_settings : JSON.stringify(updates.webhook_settings);
-      await env.DB.prepare('UPDATE households SET webhook_settings = ?, updated_at = datetime("now") WHERE id = ?')
-        .bind(hookStr, householdId)
-        .run();
-    }
 
-    return new Response(JSON.stringify({ success: true }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ success: true }, 200);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Error updating household';
-    return new Response(JSON.stringify({ error: msg }), { status: 500 });
+    return jsonResponse({ error: msg }, 500);
   }
 };

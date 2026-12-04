@@ -2,17 +2,18 @@ import { Household, Profile, BillCategory, CategorySplitRule, Bill } from '../ty
 
 export const INITIAL_HOUSEHOLD: Household = {
   id: 'house-1',
-  name: 'Maple Street Home',
+  name: 'Our Home',
   currency: 'EUR',
-  inviteCode: 'MAPLE-2026',
+  inviteCode: '',
   adminPaymentInfo: {
-    iban: 'PT50 0033 0000 1234 5678 9012 3',
-    revolut: '@will_admin',
-    bizum: '+351 912 345 678',
-    notes: 'Please add your name and bill month in transfer description.',
+    iban: '',
+    revolut: '',
+    bizum: '',
+    notes: '',
   },
   webhookSettings: {
     discordUrl: '',
+    hasDiscordWebhook: false,
     notifyOnNewBill: true,
     notifyOnPayment: true,
   },

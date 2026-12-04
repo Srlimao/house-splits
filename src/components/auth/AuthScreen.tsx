@@ -1,86 +1,51 @@
 import React from 'react';
 import {
-  LogIn,
-  UserPlus,
   Key,
-  Mail,
-  Lock,
-  User,
-  Eye,
-  EyeOff,
   AlertCircle,
   ShieldCheck,
+  LogOut,
+  ArrowRight,
+  Loader2,
+  Home,
 } from 'lucide-react';
 import { useAuthScreenForm } from './useAuthScreenForm';
 
 export const AuthScreen: React.FC = () => {
   const {
-    household,
+    authUser,
+    needsHouseholdJoin,
     urlInviteCode,
-    mode,
-    setMode,
-    email,
-    setEmail,
-    password,
-    setPassword,
-    fullName,
-    setFullName,
     inviteCode,
     setInviteCode,
-    showPassword,
-    setShowPassword,
     error,
-    setError,
     loading,
-    handleSubmit,
+    handleGoogleLogin,
+    handleJoinSubmit,
+    logout,
   } = useAuthScreenForm();
 
   return (
-    <div className="min-h-screen bg-[#09090b] text-zinc-100 flex flex-col justify-center items-center px-4 py-12 relative overflow-hidden select-none">
+    <div className="min-h-screen bg-[#09090b] text-zinc-100 flex flex-col justify-center items-center px-4 py-12 relative overflow-hidden">
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-brand-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-1/4 right-1/4 w-80 h-80 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
 
       <div className="text-center space-y-3 mb-8 relative z-10">
-        <div className="inline-flex h-16 w-16 rounded-2xl bg-gradient-to-tr from-brand-600 via-brand-500 to-emerald-400 items-center justify-center shadow-glow text-3xl font-black text-black">
-          🏠
+        <div className="inline-flex h-16 w-16 rounded-2xl bg-gradient-to-tr from-brand-600 via-brand-500 to-emerald-400 items-center justify-center shadow-glow text-black">
+          <Home className="w-8 h-8 stroke-[2.25]" />
         </div>
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight flex items-center justify-center gap-2">
-            <span>HouseSplits</span>
-            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-brand-500/20 text-brand-400 border border-brand-500/30">
-              PWA
-            </span>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+            HouseSplits
           </h1>
           <p className="text-xs sm:text-sm text-zinc-400 mt-1 max-w-sm mx-auto">
-            {urlInviteCode ? `You've been invited to join ${household.name}` : 'Roommate bill splitting and utility ledger'}
+            {urlInviteCode
+              ? 'Sign in with Google to join your household with your invite code.'
+              : 'Private roommate bill splitting and utility ledger'}
           </p>
         </div>
       </div>
 
       <div className="relative z-10 w-full max-w-md bg-zinc-900/90 border border-zinc-800 rounded-3xl shadow-2xl p-6 sm:p-8 backdrop-blur-xl space-y-6">
-        <div className="grid grid-cols-2 p-1 bg-zinc-950 rounded-2xl border border-zinc-800/80 text-xs font-bold">
-          <button
-            type="button"
-            onClick={() => { setMode('login'); setError(null); }}
-            className={`py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 ${
-              mode === 'login' ? 'bg-zinc-800 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <LogIn className="w-3.5 h-3.5" />
-            <span>Sign In</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => { setMode('join'); setError(null); }}
-            className={`py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 ${
-              mode === 'join' ? 'bg-zinc-800 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            <span>Join with Code</span>
-          </button>
-        </div>
-
         {error && (
           <div className="p-3.5 rounded-2xl bg-rose-950/40 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2.5">
             <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
@@ -88,9 +53,80 @@ export const AuthScreen: React.FC = () => {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {mode === 'join' && (
-            <>
+        {!authUser ? (
+          <div className="space-y-5">
+            <div className="text-center space-y-1">
+              <h2 className="text-base font-bold text-white">Sign in to HouseSplits</h2>
+              <p className="text-xs text-zinc-400">
+                Authenticate securely with your Dunhas Google account.
+              </p>
+            </div>
+
+            {urlInviteCode && (
+              <div className="p-3 rounded-xl bg-brand-500/10 border border-brand-500/20 text-xs text-brand-300 flex items-center justify-between">
+                <span>Invite code detected:</span>
+                <span className="font-mono font-bold text-brand-400">{urlInviteCode.toUpperCase()}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              className="w-full py-3.5 px-4 rounded-xl bg-white hover:bg-zinc-100 text-zinc-900 font-bold text-sm shadow-lg flex items-center justify-center gap-3 transition-all hover:scale-[1.01] active:scale-[0.99]"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                />
+              </svg>
+              <span>Continue with Google</span>
+            </button>
+          </div>
+        ) : needsHouseholdJoin ? (
+          <div className="space-y-5">
+            <div className="flex items-center justify-between p-3 rounded-2xl bg-zinc-950 border border-zinc-800">
+              <div className="flex items-center gap-3 min-w-0">
+                {authUser.avatarUrl ? (
+                  <img
+                    src={authUser.avatarUrl}
+                    alt={authUser.displayName}
+                    className="w-9 h-9 rounded-full object-cover ring-1 ring-zinc-700 shrink-0"
+                  />
+                ) : (
+                  <div className="w-9 h-9 rounded-full bg-brand-500/20 text-brand-400 flex items-center justify-center font-bold text-xs shrink-0">
+                    {authUser.displayName.charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-white truncate">{authUser.displayName}</p>
+                  <p className="text-[11px] text-zinc-400 truncate">{authUser.email}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => logout()}
+                className="p-2 rounded-xl text-zinc-400 hover:text-rose-400 hover:bg-rose-950/30 transition-colors shrink-0"
+                title="Sign out"
+                aria-label="Sign out"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleJoinSubmit} className="space-y-4">
               <div>
                 <label className="block text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1.5">
                   Household Invite Code
@@ -102,122 +138,42 @@ export const AuthScreen: React.FC = () => {
                     required
                     value={inviteCode}
                     onChange={(e) => setInviteCode(e.target.value)}
-                    placeholder="e.g. MAPLE-2026"
+                    placeholder="HOUSE-XXXXXXXX"
                     className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs font-mono font-bold text-brand-400 uppercase tracking-wider focus:outline-none focus:border-brand-500"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1.5">
-                  Your Full Name
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-zinc-500 absolute left-3.5 top-3" />
-                  <input
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="e.g. Alex Morgan"
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-zinc-200 focus:outline-none focus:border-brand-500"
-                  />
-                </div>
-              </div>
-            </>
-          )}
-
-          <div>
-            <label className="block text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1.5">
-              Email Address
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-zinc-500 absolute left-3.5 top-3" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="roommate@example.com"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-zinc-200 focus:outline-none focus:border-brand-500"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1.5">
-              Password {mode === 'join' && <span className="text-zinc-500 lowercase">(min 6 chars)</span>}
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-zinc-500 absolute left-3.5 top-3" />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-xl pl-10 pr-10 py-2.5 text-xs text-zinc-200 focus:outline-none focus:border-brand-500"
-              />
               <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3.5 top-3 text-zinc-500 hover:text-zinc-300"
+                type="submit"
+                disabled={loading}
+                className="w-full py-3 rounded-xl bg-brand-500 hover:bg-brand-400 disabled:opacity-50 text-black font-extrabold text-xs shadow-glow flex items-center justify-center gap-2 transition-all"
               >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                {loading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Joining Household...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Join Household</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
               </button>
-            </div>
-          </div>
+            </form>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-3 rounded-xl bg-brand-500 hover:bg-brand-400 text-black font-extrabold text-xs shadow-glow flex items-center justify-center gap-2 transition-all mt-4 hover:scale-[1.01] active:scale-[0.99]"
-          >
-            {loading ? (
-              <span>Authenticating...</span>
-            ) : mode === 'login' ? (
-              <>
-                <LogIn className="w-4 h-4" />
-                <span>Sign In to Dashboard</span>
-              </>
-            ) : (
-              <>
-                <UserPlus className="w-4 h-4" />
-                <span>Join &amp; Unlock Household</span>
-              </>
-            )}
-          </button>
-        </form>
-
-        <div className="text-center pt-2 border-t border-zinc-800/60">
-          {mode === 'login' ? (
-            <p className="text-xs text-zinc-400">
-              New roommate?{' '}
-              <button
-                type="button"
-                onClick={() => { setMode('join'); setError(null); }}
-                className="text-brand-400 hover:underline font-bold"
-              >
-                Join with an Invite Code
-              </button>
+            <p className="text-[11px] text-zinc-400 leading-relaxed text-center">
+              Already have a roommate profile in the house? Ask your house admin to link{' '}
+              <span className="text-zinc-200 font-medium">{authUser.email}</span> to your profile
+              in Roommates settings.
             </p>
-          ) : (
-            <p className="text-xs text-zinc-400">
-              Already have an account?{' '}
-              <button
-                type="button"
-                onClick={() => { setMode('login'); setError(null); }}
-                className="text-brand-400 hover:underline font-bold"
-              >
-                Sign In
-              </button>
-            </p>
-          )}
-        </div>
+          </div>
+        ) : null}
 
-        <div className="flex items-center justify-center gap-1.5 text-[11px] text-zinc-400 text-center pt-1">
+        <div className="flex items-center justify-center gap-1.5 text-[11px] text-zinc-400 text-center pt-2 border-t border-zinc-800/60">
           <ShieldCheck className="w-3.5 h-3.5 text-brand-400/80" />
-          <span>Private household ledger. Sign in to view bills and balances.</span>
+          <span>Protected by Dunhas Auth SSO. Sign in to view household bills.</span>
         </div>
       </div>
     </div>

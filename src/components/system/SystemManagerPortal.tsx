@@ -11,7 +11,7 @@ import {
   Sliders,
   ArrowLeft,
 } from 'lucide-react';
-import { apiClient } from '../../lib/apiClient';
+import { apiClient, HubUserAccount } from '../../lib/apiClient';
 import { useHousehold } from '../../context/HouseholdContext';
 import { HouseholdManagerSection, DbHousehold } from './HouseholdManagerSection';
 import { UserManagerSection, DbProfile } from './UserManagerSection';
@@ -19,15 +19,20 @@ import { CreateHouseholdModal } from './CreateHouseholdModal';
 
 interface SystemManagerPortalProps {
   onInspectHousehold?: (householdId: string) => void;
+  onExitPortal?: () => void;
+  canExitPortal?: boolean;
 }
 
 export const SystemManagerPortal: React.FC<SystemManagerPortalProps> = ({
   onInspectHousehold,
+  onExitPortal,
+  canExitPortal = false,
 }) => {
   const { currentUser, logout } = useHousehold();
   const [activeTab, setActiveTab] = useState<'households' | 'users'>('households');
   const [households, setHouseholds] = useState<DbHousehold[]>([]);
   const [profiles, setProfiles] = useState<DbProfile[]>([]);
+  const [hubUsers, setHubUsers] = useState<HubUserAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [selectedHouseId, setSelectedHouseId] = useState<string | null>(null);
@@ -35,15 +40,17 @@ export const SystemManagerPortal: React.FC<SystemManagerPortalProps> = ({
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const [hData, pData] = await Promise.all([
+      const [hData, pData, hubData] = await Promise.all([
         apiClient.households.getAll(),
         apiClient.profiles.getAll(),
+        apiClient.auth.getHubUsers().catch(() => [] as HubUserAccount[]),
       ]);
 
       const fetchedHouseholds: DbHousehold[] = hData;
       const fetchedProfiles: DbProfile[] = pData.map((p: any) => ({
         id: p.id,
         household_id: p.householdId ?? p.household_id ?? null,
+        auth_user_id: p.authUserId ?? p.auth_user_id ?? null,
         full_name: p.fullName || p.full_name || 'User',
         email: p.email || '',
         role: p.role || 'member',
@@ -68,6 +75,7 @@ export const SystemManagerPortal: React.FC<SystemManagerPortalProps> = ({
 
       setHouseholds(withCounts);
       setProfiles(fetchedProfiles);
+      setHubUsers(hubData);
     } catch (err) {
       console.error('Error loading system manager data:', err);
     } finally {
@@ -110,6 +118,16 @@ export const SystemManagerPortal: React.FC<SystemManagerPortalProps> = ({
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
+          {canExitPortal && onExitPortal && (
+            <button
+              onClick={onExitPortal}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-semibold transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">My Household</span>
+            </button>
+          )}
+
           <button
             onClick={() => fetchData()}
             disabled={loading}
@@ -217,6 +235,7 @@ export const SystemManagerPortal: React.FC<SystemManagerPortalProps> = ({
           <UserManagerSection
             profiles={profiles}
             households={households}
+            hubUsers={hubUsers}
             onRefresh={fetchData}
             currentUserId={currentUser?.id}
           />

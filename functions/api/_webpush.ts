@@ -1,18 +1,36 @@
-// Cloudflare Pages Functions Native Web Push Utility (RFC 8291 + RFC 8292)
-// Uses native Web Crypto API (crypto.subtle) without external dependencies
+import type { AppEnv } from './_auth';
 
-export const VAPID_PUBLIC_KEY =
-  'BAt7m3_dZtbh6InoGgYqsnLxEcUcCfKJoWP8d4aEaeyWRsBT-Mag4vgcx8PrRimIYQzZsjmJXN-egNcSh7UCX3Q';
+export interface PushSubscriptionKeys {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
 
-export const VAPID_JWK = {
-  kty: 'EC',
-  crv: 'P-256',
-  d: 'Toe4dzgKfWgNaBeOtqUVWYw6llYK9U13GSkdgEiDisc',
-  x: 'C3ubf91m1uHoiegaBiqycvERxRwJ8omhY_x3hoRp7JY',
-  y: 'RsBT-Mag4vgcx8PrRimIYQzZsjmJXN-egNcSh7UCX3Q',
-};
+const ALLOWED_PUSH_EXACT_HOSTS = new Set([
+  'fcm.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'android.googleapis.com',
+]);
 
-export const VAPID_SUBJECT = 'mailto:manager@dunhas.com';
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  '.push.services.mozilla.com',
+  '.push.apple.com',
+  '.notify.windows.com',
+  '.push.samsungosp.com',
+];
+
+export function isAllowedPushEndpoint(endpoint: unknown): boolean {
+  if (typeof endpoint !== 'string') return false;
+  try {
+    const parsed = new URL(endpoint);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (ALLOWED_PUSH_EXACT_HOSTS.has(host)) return true;
+    return ALLOWED_PUSH_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+  } catch {
+    return false;
+  }
+}
 
 function base64UrlToUint8Array(base64Url: string): Uint8Array {
   const padding = '='.repeat((4 - (base64Url.length % 4)) % 4);
@@ -34,22 +52,19 @@ function uint8ArrayToBase64Url(uint8: Uint8Array): string {
 }
 
 function stringToBase64Url(str: string): string {
-  return btoa(unescape(encodeURIComponent(str)))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
+  const bytes = new TextEncoder().encode(str);
+  return uint8ArrayToBase64Url(bytes);
 }
 
-export interface PushSubscriptionKeys {
-  endpoint: string;
-  p256dh: string;
-  auth: string;
-}
+export async function createVapidJwt(env: AppEnv, audience: string): Promise<string> {
+  if (!env.VAPID_PRIVATE_JWK) {
+    throw new Error('VAPID_PRIVATE_JWK is not configured');
+  }
 
-export async function createVapidJwt(audience: string): Promise<string> {
+  const jwk = JSON.parse(env.VAPID_PRIVATE_JWK) as JsonWebKey;
   const key = await crypto.subtle.importKey(
     'jwk',
-    VAPID_JWK,
+    jwk,
     { name: 'ECDSA', namedCurve: 'P-256' },
     false,
     ['sign']
@@ -59,8 +74,8 @@ export async function createVapidJwt(audience: string): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const payload = {
     aud: audience,
-    exp: now + 12 * 3600, // 12 hours
-    sub: VAPID_SUBJECT,
+    exp: now + 12 * 3600,
+    sub: env.VAPID_SUBJECT || 'mailto:manager@dunhas.com',
   };
 
   const unsignedToken = `${stringToBase64Url(JSON.stringify(header))}.${stringToBase64Url(
@@ -85,15 +100,15 @@ export async function encryptWebPushPayload(
   const clientPubRaw = base64UrlToUint8Array(clientP256dh);
   const clientAuthRaw = base64UrlToUint8Array(clientAuth);
 
-  // 1. Generate ephemeral server ECDH key pair
   const serverKeys = await crypto.subtle.generateKey(
     { name: 'ECDH', namedCurve: 'P-256' },
     true,
     ['deriveBits']
   );
-  const serverPubRaw = new Uint8Array(await crypto.subtle.exportKey('raw', serverKeys.publicKey));
+  const serverPubRaw = new Uint8Array(
+    await crypto.subtle.exportKey('raw', serverKeys.publicKey)
+  );
 
-  // 2. Import client public key
   const clientKey = await crypto.subtle.importKey(
     'raw',
     clientPubRaw,
@@ -102,14 +117,12 @@ export async function encryptWebPushPayload(
     []
   );
 
-  // 3. Compute shared secret
   const sharedSecret = await crypto.subtle.deriveBits(
     { name: 'ECDH', public: clientKey },
     serverKeys.privateKey,
     256
   );
 
-  // 4. Derive pseudo-random key (PRK1) using client auth as salt
   const webPushInfo = encoder.encode('WebPush: info\0');
   const ikmInfo = new Uint8Array(webPushInfo.length + clientPubRaw.length + serverPubRaw.length);
   ikmInfo.set(webPushInfo, 0);
@@ -125,17 +138,11 @@ export async function encryptWebPushPayload(
   );
 
   const ikm2Bits = await crypto.subtle.deriveBits(
-    {
-      name: 'HKDF',
-      hash: 'SHA-256',
-      salt: clientAuthRaw,
-      info: ikmInfo,
-    },
+    { name: 'HKDF', hash: 'SHA-256', salt: clientAuthRaw, info: ikmInfo },
     sharedSecretKey,
     256
   );
 
-  // 5. Generate random 16-byte salt for record
   const salt = new Uint8Array(16);
   crypto.getRandomValues(salt);
 
@@ -147,7 +154,6 @@ export async function encryptWebPushPayload(
     ['deriveBits', 'deriveKey']
   );
 
-  // Derive Content Encryption Key (CEK) & Nonce
   const cek = await crypto.subtle.deriveKey(
     {
       name: 'HKDF',
@@ -169,23 +175,17 @@ export async function encryptWebPushPayload(
       info: encoder.encode('Content-Encoding: nonce\0'),
     },
     prk2Key,
-    96 // 12 bytes
+    96
   );
 
-  // 6. Format payload with 0x02 record delimiter
   const plaintext = encoder.encode(payload);
   const padded = new Uint8Array(plaintext.length + 2);
   padded.set(plaintext, 0);
   padded[plaintext.length] = 0x02;
 
-  const ciphertext = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv: nonce },
-    cek,
-    padded
-  );
+  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, cek, padded);
 
-  // 7. Compose RFC 8291 body: salt (16) || rs (4) || idlen (1) || serverPub (65) || ciphertext
-  const rs = new Uint8Array([0x00, 0x00, 0x10, 0x00]); // 4096
+  const rs = new Uint8Array([0x00, 0x00, 0x10, 0x00]);
   const idlen = new Uint8Array([65]);
   const cipherBytes = new Uint8Array(ciphertext);
 
@@ -200,13 +200,21 @@ export async function encryptWebPushPayload(
 }
 
 export async function sendWebPush(
+  env: AppEnv,
   sub: PushSubscriptionKeys,
-  payload: any
+  payload: unknown
 ): Promise<{ success: boolean; status: number; gone?: boolean }> {
   try {
+    if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_JWK) {
+      return { success: false, status: 503 };
+    }
+    if (!isAllowedPushEndpoint(sub.endpoint)) {
+      return { success: false, status: 400 };
+    }
+
     const url = new URL(sub.endpoint);
     const audience = `${url.protocol}//${url.host}`;
-    const jwt = await createVapidJwt(audience);
+    const jwt = await createVapidJwt(env, audience);
     const bodyBytes = await encryptWebPushPayload(
       sub.p256dh,
       sub.auth,
@@ -219,13 +227,12 @@ export async function sendWebPush(
         'Content-Type': 'application/octet-stream',
         'Content-Encoding': 'aes128gcm',
         TTL: '86400',
-        Authorization: `vapid t=${jwt}, k=${VAPID_PUBLIC_KEY}`,
+        Authorization: `vapid t=${jwt}, k=${env.VAPID_PUBLIC_KEY}`,
       },
       body: bodyBytes,
     });
 
     if (res.status === 404 || res.status === 410) {
-      // Subscription expired or unregistered
       return { success: false, status: res.status, gone: true };
     }
 

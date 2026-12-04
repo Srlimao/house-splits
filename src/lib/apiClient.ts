@@ -1,4 +1,15 @@
-// HouseSplits Unified API Client (Cloudflare Pages Functions + D1 + R2)
+import { getAuthHeaders } from './dunhasAuthClient';
+import { encodeFileToSafeDataUrl } from './fileEncodingHelpers';
+import { GeminiExtractionResult } from '../types';
+
+export interface DunhasHubSessionUser {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarUrl?: string | null;
+  role: string;
+  status: string;
+}
 
 export interface UserSession {
   id: string;
@@ -8,6 +19,26 @@ export interface UserSession {
   isSystemManager: boolean;
   householdId?: string | null;
   avatarUrl?: string;
+  authUserId?: string | null;
+}
+
+export interface AuthSessionResponse {
+  authUser: DunhasHubSessionUser | null;
+  user: UserSession | null;
+  needsHouseholdJoin: boolean;
+}
+
+export interface HubUserAccount {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarUrl?: string;
+  role: string;
+  status: string;
+  linkedProfileId: string | null;
+  linkedProfileName: string | null;
+  linkedHouseholdId: string | null;
+  linkedElsewhere: boolean;
 }
 
 export interface UploadFileResult {
@@ -17,64 +48,66 @@ export interface UploadFileResult {
   fileType: string;
 }
 
+export function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers || {});
+  const authHeaders = getAuthHeaders();
+  Object.entries(authHeaders).forEach(([k, v]) => {
+    if (!headers.has(k)) headers.set(k, v);
+  });
+
+  return fetch(input, {
+    ...init,
+    headers,
+    credentials: 'include',
+  });
+}
+
+async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = await res.json();
+    return data?.error || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export const apiClient = {
   auth: {
-    async login(email: string, password: string): Promise<{ user: UserSession; token: string }> {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Login failed');
-      if (data.token) {
-        localStorage.setItem('housesplits_token', data.token);
-      }
-      return data;
-    },
-
-    async signup(fullName: string, email: string, password: string, inviteCode: string): Promise<{ user: UserSession; token: string }> {
-      const res = await fetch('/api/auth/signup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fullName, email, password, inviteCode }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Sign up failed');
-      if (data.token) {
-        localStorage.setItem('housesplits_token', data.token);
-      }
-      return data;
-    },
-
-    async getSession(): Promise<UserSession | null> {
+    async getSession(): Promise<AuthSessionResponse> {
       try {
-        const token = localStorage.getItem('housesplits_token');
-        const headers: Record<string, string> = {};
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`;
-        }
-        const res = await fetch('/api/auth/session', { headers });
-        if (!res.ok) {
-          localStorage.removeItem('housesplits_token');
-          return null;
-        }
-        const data = await res.json();
-        if (!data.user) {
-          localStorage.removeItem('housesplits_token');
-          return null;
-        }
-        return data.user;
+        const res = await apiFetch('/api/auth/session');
+        if (!res.ok) return { authUser: null, user: null, needsHouseholdJoin: false };
+        const data = (await res.json()) as Partial<AuthSessionResponse>;
+        return {
+          authUser: data.authUser || null,
+          user: data.user || null,
+          needsHouseholdJoin: Boolean(data.needsHouseholdJoin),
+        };
       } catch {
-        localStorage.removeItem('housesplits_token');
-        return null;
+        return { authUser: null, user: null, needsHouseholdJoin: false };
       }
+    },
+
+    async joinHousehold(inviteCode: string): Promise<{ user: UserSession; householdName: string }> {
+      const res = await apiFetch('/api/auth/join', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ inviteCode }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to join household');
+      return data;
+    },
+
+    async getHubUsers(): Promise<HubUserAccount[]> {
+      const res = await apiFetch('/api/auth/hub-users');
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load Dunhas Auth accounts'));
+      return res.json();
     },
 
     async logout(): Promise<void> {
-      localStorage.removeItem('housesplits_token');
       try {
-        await fetch('/api/auth/logout', { method: 'POST' });
+        await apiFetch('/api/auth/logout', { method: 'POST' });
       } catch {
         // ignore
       }
@@ -83,13 +116,13 @@ export const apiClient = {
 
   households: {
     async getAll(): Promise<any[]> {
-      const res = await fetch('/api/households');
-      if (!res.ok) throw new Error('Failed to load households');
+      const res = await apiFetch('/api/households');
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load households'));
       return res.json();
     },
 
     async create(data: { name: string; currency?: string; invite_code?: string }): Promise<any> {
-      const res = await fetch('/api/households', {
+      const res = await apiFetch('/api/households', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -100,72 +133,78 @@ export const apiClient = {
     },
 
     async update(id: string, updates: any): Promise<void> {
-      const res = await fetch(`/api/households/${id}`, {
+      const res = await apiFetch(`/api/households/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updates),
       });
-      if (!res.ok) throw new Error('Failed to update household');
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to update household'));
     },
 
     async delete(id: string): Promise<void> {
-      const res = await fetch(`/api/households/${id}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Failed to delete household');
+      const res = await apiFetch(`/api/households/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to delete household'));
     },
   },
 
   categories: {
     async getAll(householdId?: string): Promise<any[]> {
-      const url = householdId ? `/api/categories?household_id=${householdId}` : '/api/categories';
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('Failed to load categories');
+      const url = householdId
+        ? `/api/categories?household_id=${encodeURIComponent(householdId)}`
+        : '/api/categories';
+      const res = await apiFetch(url);
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load categories'));
       return res.json();
     },
   },
 
   profiles: {
     async getAll(householdId?: string): Promise<any[]> {
-      const url = householdId ? `/api/profiles?household_id=${householdId}` : '/api/profiles';
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('Failed to load profiles');
+      const url = householdId
+        ? `/api/profiles?household_id=${encodeURIComponent(householdId)}`
+        : '/api/profiles';
+      const res = await apiFetch(url);
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load profiles'));
       return res.json();
     },
 
     async create(data: any): Promise<any> {
-      const res = await fetch('/api/profiles', {
+      const res = await apiFetch('/api/profiles', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       });
-      if (!res.ok) throw new Error('Failed to create profile');
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to create profile'));
       return res.json();
     },
 
     async update(id: string, updates: any): Promise<void> {
-      const res = await fetch(`/api/profiles/${id}`, {
+      const res = await apiFetch(`/api/profiles/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updates),
       });
-      if (!res.ok) throw new Error('Failed to update profile');
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to update profile'));
     },
 
     async delete(id: string): Promise<void> {
-      const res = await fetch(`/api/profiles/${id}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Failed to delete profile');
+      const res = await apiFetch(`/api/profiles/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to delete profile'));
     },
   },
 
   bills: {
     async getAll(householdId?: string): Promise<any[]> {
-      const url = householdId ? `/api/bills?household_id=${householdId}` : '/api/bills';
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('Failed to load bills');
+      const url = householdId
+        ? `/api/bills?household_id=${encodeURIComponent(householdId)}`
+        : '/api/bills';
+      const res = await apiFetch(url);
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to load bills'));
       return res.json();
     },
 
     async create(bill: any): Promise<any> {
-      const res = await fetch('/api/bills', {
+      const res = await apiFetch('/api/bills', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(bill),
@@ -176,29 +215,58 @@ export const apiClient = {
     },
 
     async update(id: string, updates: any): Promise<void> {
-      const res = await fetch(`/api/bills/${id}`, {
+      const res = await apiFetch(`/api/bills/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updates),
       });
-      if (!res.ok) throw new Error('Failed to update bill');
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to update bill'));
     },
 
     async delete(id: string): Promise<void> {
-      const res = await fetch(`/api/bills/${id}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('Failed to delete bill');
+      const res = await apiFetch(`/api/bills/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to delete bill'));
+    },
+
+    async scan(
+      base64Data: string,
+      mimeType: string
+    ): Promise<GeminiExtractionResult & { unconfigured?: boolean }> {
+      const res = await apiFetch('/api/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base64Data, mimeType }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        const err = new Error(data.error || 'Bill scan failed') as Error & {
+          status?: number;
+          unconfigured?: boolean;
+        };
+        err.status = res.status;
+        err.unconfigured = Boolean(data.unconfigured);
+        throw err;
+      }
+      return data;
+    },
+  },
+
+  webhooks: {
+    async test(householdId: string, discordUrl: string): Promise<void> {
+      const res = await apiFetch('/api/webhooks/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ householdId, discordUrl }),
+      });
+      if (!res.ok) throw new Error(await parseErrorMessage(res, 'Webhook test failed'));
     },
   },
 
   async uploadFile(file: File): Promise<UploadFileResult> {
-    // 1. Try Cloudflare Pages /api/upload (if Cloudflare R2 bucket is bound)
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData,
-      });
+      const res = await apiFetch('/api/upload', { method: 'POST', body: formData });
       if (res.ok) {
         const data = await res.json();
         if (data.url) {
@@ -211,78 +279,15 @@ export const apiClient = {
         }
       }
     } catch {
-      // Continue to Cloudflare D1 Data URL storage
+      // Continue to D1 Data URL fallback
     }
 
-    // 2. Cloudflare D1 Native Storage: Convert file to Base64 Data URL
-    // For images, optimize dimensions & JPEG quality to keep D1 rows fast and under 1MB
-    if (file.type.startsWith('image/')) {
-      try {
-        const optimizedDataUrl = await new Promise<string>((resolve, reject) => {
-          const img = new Image();
-          const objectUrl = URL.createObjectURL(file);
-          img.onload = () => {
-            URL.revokeObjectURL(objectUrl);
-
-            const encodeCanvas = (maxDim: number, quality: number): string => {
-              let { width, height } = img;
-              if (width > maxDim || height > maxDim) {
-                if (width > height) {
-                  height = Math.round((height * maxDim) / width);
-                  width = maxDim;
-                } else {
-                  width = Math.round((width * maxDim) / height);
-                  height = maxDim;
-                }
-              }
-              const canvas = document.createElement('canvas');
-              canvas.width = width;
-              canvas.height = height;
-              const ctx = canvas.getContext('2d');
-              if (!ctx) return '';
-              // Fill white background so transparent PNGs convert cleanly to JPEG
-              ctx.fillStyle = '#ffffff';
-              ctx.fillRect(0, 0, width, height);
-              ctx.drawImage(img, 0, 0, width, height);
-              return canvas.toDataURL('image/jpeg', quality);
-            };
-
-            let dataUrl = encodeCanvas(1400, 0.8);
-            if (dataUrl.length > 750_000) {
-              dataUrl = encodeCanvas(1000, 0.65);
-            }
-            resolve(dataUrl);
-          };
-          img.onerror = reject;
-          img.src = objectUrl;
-        });
-
-        if (optimizedDataUrl) {
-          return {
-            url: optimizedDataUrl,
-            key: file.name,
-            fileName: file.name,
-            fileType: 'image/jpeg',
-          };
-        }
-      } catch {
-        // Fallback to raw FileReader if canvas optimization fails
-      }
-    }
-
-    // PDF or raw file Data URL for Cloudflare D1 persistence
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        resolve({
-          url: reader.result as string,
-          key: file.name,
-          fileName: file.name,
-          fileType: file.type || 'application/octet-stream',
-        });
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
+    const encoded = await encodeFileToSafeDataUrl(file);
+    return {
+      url: encoded.url,
+      key: file.name,
+      fileName: file.name,
+      fileType: encoded.fileType,
+    };
   },
 };

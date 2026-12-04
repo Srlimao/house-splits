@@ -7,7 +7,6 @@ import {
   BillSplit,
   SplitStatus,
 } from '../types';
-import { notifyNewBill, notifyPaymentMade } from '../lib/webhooks';
 import { apiClient } from '../lib/apiClient';
 import { normalizeBill } from './householdStorageAndNormalizers';
 import { AuthUser } from './useAuthSessionState';
@@ -84,8 +83,6 @@ export function useBillMutations({
       console.warn('Could not persist bill to D1:', err);
     }
 
-    const cat = categories.find((c) => c.id === newBill.categoryId);
-    notifyNewBill(household, newBill, cat?.name || 'Utility', profiles).catch(() => {});
     return newBill;
   };
 
@@ -152,15 +149,6 @@ export function useBillMutations({
       });
     } catch (err) {
       console.warn('Could not update split in D1:', err);
-    }
-
-    if (status === 'paid_to_admin') {
-      const payer = profiles.find((p) => p.id === profileId);
-      const targetBill = bills.find((b) => b.id === billId);
-      const splitAmount = targetBill?.splits?.find((s) => s.profileId === profileId)?.amountDue || 0;
-      if (payer) {
-        notifyPaymentMade(household, payer.fullName, splitAmount, household.currency).catch(() => {});
-      }
     }
   };
 

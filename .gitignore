@@ -23,7 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 
-# Environment files
+# Environment & secret files
 .env
-.env.local
-.env.*.local
+.env.*
+.dev.vars
+.dev.vars.*

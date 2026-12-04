@@ -13,14 +13,15 @@ CREATE TABLE IF NOT EXISTS households (
     updated_at TEXT DEFAULT (datetime('now'))
 );
 
--- 2. Profiles Table (Holds authentication and user profile data)
+-- 2. Profiles Table (Holds user profile data and Dunhas Auth link)
 CREATE TABLE IF NOT EXISTS profiles (
     id TEXT PRIMARY KEY,
     household_id TEXT REFERENCES households(id) ON DELETE SET NULL,
+    auth_user_id TEXT,
     full_name TEXT NOT NULL,
     nickname TEXT,
     email TEXT UNIQUE NOT NULL,
-    password_hash TEXT NOT NULL,
+    password_hash TEXT NOT NULL DEFAULT 'dunhas_sso',
     avatar_url TEXT DEFAULT 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=128&auto=format&fit=crop&q=80',
     role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member', 'system_manager')),
     is_system_manager INTEGER DEFAULT 0,
@@ -28,6 +29,9 @@ CREATE TABLE IF NOT EXISTS profiles (
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_auth_user_id
+    ON profiles(auth_user_id) WHERE auth_user_id IS NOT NULL;
 
 -- 3. Bill Categories
 CREATE TABLE IF NOT EXISTS bill_categories (

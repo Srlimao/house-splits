@@ -13,6 +13,7 @@ export interface AdminPaymentInfo {
 
 export interface WebhookSettings {
   discordUrl: string;
+  hasDiscordWebhook?: boolean;
   telegramBotToken?: string;
   telegramChatId?: string;
   notifyOnNewBill: boolean;
@@ -32,6 +33,7 @@ export interface Household {
 export interface Profile {
   id: string;
   householdId: string;
+  authUserId?: string | null;
   fullName: string;
   nickname?: string;
   email: string;

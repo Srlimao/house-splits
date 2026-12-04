@@ -1,36 +1,58 @@
 import {
+  AppEnv,
+  canAccessHousehold,
+  canAdminHousehold,
+  isSafeStoredFilePath,
+  jsonResponse,
+  requireAuth,
+} from '../_auth';
+import {
   MAX_INLINE_DATA_URL_CHARS,
   resolveBillHouseholdId,
   resolveBillCategoryId,
   resolveBillCreatorId,
   insertBillSplitsInDb,
 } from '../_billDbHelpers';
+import { notifyNewBillServer } from '../_webhooksServer';
 
-interface Env {
-  DB: D1Database;
-}
-
-export const onRequestGet: PagesFunction<Env> = async (context) => {
+export const onRequestGet: PagesFunction<AppEnv> = async (context) => {
   try {
+    const auth = await requireAuth(context.request, context.env);
+    if ('response' in auth) return auth.response;
+    const { ctx } = auth;
     const { request, env } = context;
-    if (!env.DB) return new Response(JSON.stringify({ error: 'DB not available' }), { status: 500 });
 
     const url = new URL(request.url);
-    const householdId = url.searchParams.get('household_id');
+    const requestedHouseholdId = url.searchParams.get('household_id');
+
+    let effectiveHouseholdId: string | null = null;
+    if (requestedHouseholdId) {
+      if (!canAccessHousehold(ctx, requestedHouseholdId)) {
+        return jsonResponse({ error: 'Access denied for this household' }, 403);
+      }
+      effectiveHouseholdId = requestedHouseholdId;
+    } else if (!ctx.isSystemManager) {
+      if (!ctx.profile?.household_id) {
+        return jsonResponse([], 200);
+      }
+      effectiveHouseholdId = ctx.profile.household_id;
+    }
 
     let billsRes: any[];
     let allSplits: any[];
 
-    if (householdId) {
-      const res = await env.DB.prepare('SELECT * FROM bills WHERE household_id = ? ORDER BY due_date DESC')
-        .bind(householdId)
+    if (effectiveHouseholdId) {
+      const res = await env.DB.prepare(
+        'SELECT * FROM bills WHERE household_id = ? ORDER BY due_date DESC'
+      )
+        .bind(effectiveHouseholdId)
         .all();
       billsRes = res.results || [];
 
       const splitRes = await env.DB.prepare(
         'SELECT s.* FROM bill_splits s JOIN bills b ON b.id = s.bill_id WHERE b.household_id = ?'
       )
-        .bind(householdId)
+        .bind(effectiveHouseholdId)
         .all();
       allSplits = splitRes.results || [];
     } else {
@@ -89,35 +111,45 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       splits: splitsByBill[b.id] || [],
     }));
 
-    return new Response(JSON.stringify(formattedBills), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse(formattedBills, 200);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Error fetching bills';
-    return new Response(JSON.stringify({ error: msg }), { status: 500 });
+    return jsonResponse({ error: msg }, 500);
   }
 };
 
-export const onRequestPost: PagesFunction<Env> = async (context) => {
+export const onRequestPost: PagesFunction<AppEnv> = async (context) => {
   try {
+    const auth = await requireAuth(context.request, context.env);
+    if ('response' in auth) return auth.response;
+    const { ctx } = auth;
     const { request, env } = context;
-    if (!env.DB) return new Response(JSON.stringify({ error: 'DB not available' }), { status: 500 });
 
-    const bill = (await request.json()) as any;
+    const bill = (await request.json().catch(() => ({}))) as any;
+    const targetHouseholdId =
+      ctx.isSystemManager && bill.householdId ? bill.householdId : ctx.profile?.household_id;
+
+    const householdId = await resolveBillHouseholdId(env.DB, targetHouseholdId);
+    if (!householdId) {
+      return jsonResponse({ error: 'No valid household found' }, 400);
+    }
+
+    if (!canAdminHousehold(ctx, householdId)) {
+      return jsonResponse({ error: 'Household admin privileges required to create bills' }, 403);
+    }
+
+    const rawPath = bill.filePath || bill.fileDataUrl || null;
+    if (!isSafeStoredFilePath(rawPath)) {
+      return jsonResponse({ error: 'Unsupported or unsafe file attachment path' }, 400);
+    }
+
     const newId = bill.id || crypto.randomUUID();
     const nowIso = new Date().toISOString();
     const dueDate = bill.dueDate || bill.issueDate || nowIso.split('T')[0];
 
-    const householdId = await resolveBillHouseholdId(env.DB, bill.householdId);
-    if (!householdId) {
-      return new Response(JSON.stringify({ error: 'No valid household found' }), { status: 400 });
-    }
-
     const categoryId = await resolveBillCategoryId(env.DB, householdId, bill.categoryId);
-    const createdBy = await resolveBillCreatorId(env.DB, householdId, bill.createdBy);
+    const createdBy = await resolveBillCreatorId(env.DB, householdId, ctx.profile?.id || null);
 
-    const rawPath = bill.filePath || bill.fileDataUrl || null;
     const isOversizedDataUrl =
       typeof rawPath === 'string' && rawPath.startsWith('data:') && rawPath.length > MAX_INLINE_DATA_URL_CHARS;
     let safeFilePath: string | null = isOversizedDataUrl ? null : rawPath;
@@ -172,8 +204,27 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
     const insertedSplits = await insertBillSplitsInDb(env.DB, newId, householdId, bill.splits || []);
 
-    return new Response(
-      JSON.stringify({
+    const catRow = await env.DB.prepare('SELECT name FROM bill_categories WHERE id = ?')
+      .bind(categoryId)
+      .first<{ name: string }>();
+
+    context.waitUntil(
+      notifyNewBillServer(
+        env.DB,
+        householdId,
+        {
+          providerName: bill.providerName || 'Utility Bill',
+          totalAmount: Number(bill.totalAmount) || 0,
+          currency: bill.currency || 'EUR',
+          dueDate,
+          splits: insertedSplits,
+        },
+        catRow?.name || 'Utility'
+      ).catch(() => {})
+    );
+
+    return jsonResponse(
+      {
         ...bill,
         id: newId,
         householdId,
@@ -186,14 +237,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         createdBy,
         splits: insertedSplits,
         createdAt: nowIso,
-      }),
-      {
-        status: 201,
-        headers: { 'Content-Type': 'application/json' },
-      }
+      },
+      201
     );
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : 'Error creating bill';
-    return new Response(JSON.stringify({ error: msg }), { status: 500 });
+    return jsonResponse({ error: msg }, 500);
   }
 };

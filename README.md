@@ -164,15 +164,8 @@ cd house-splits
 npm install
 ```
 
-### 2. Environment Setup
-Create a `.env` file in the project root:
-```env
-# Google Gemini 2.5 Flash OCR
-VITE_GEMINI_API_KEY=your_gemini_api_key_here
-
-# Cloudflare D1 & Pages Token (optional for local wrangler commands)
-CLOUDFLARE_API_TOKEN=your_cloudflare_api_token_here
-```
+### 2. Environment & Bindings
+All D1 bindings (`DB`, `AUTH_DB`) and secrets (`GEMINI_API_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_JWK`, `CRON_SECRET`) are configured directly in **Cloudflare Pages → Settings → Environment variables & Bindings** (never stored in `.env` files or committed to git).
 
 ### 3. Run Development Server
 ```bash

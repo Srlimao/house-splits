@@ -3,15 +3,8 @@ import { Bill, BillCategory } from '../../types';
 import { formatCurrency } from '../../lib/splitCalculator';
 import { useHousehold } from '../../context/HouseholdContext';
 import { apiClient } from '../../lib/apiClient';
-import {
-  X,
-  Download,
-  FileText,
-  Building,
-  ExternalLink,
-  Upload,
-  Loader2,
-} from 'lucide-react';
+import { downloadBillDocument, isSafeDocumentUrl } from './documentDownloadUtils';
+import { X, Download, FileText, Building, ExternalLink, Upload, Loader2 } from 'lucide-react';
 
 interface DocumentViewerModalProps {
   bill: Bill | null;
@@ -24,14 +17,16 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   category,
   onClose,
 }) => {
-  const { updateBill } = useHousehold();
+  const { updateBill, activeProfile, isSystemManager } = useHousehold();
+  const isAdmin = activeProfile.role === 'admin' || isSystemManager;
   const [isDownloading, setIsDownloading] = useState(false);
   const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   if (!bill) return null;
 
-  const documentUrl = bill.filePath || bill.fileDataUrl;
+  const rawDocumentUrl = bill.filePath || bill.fileDataUrl;
+  const documentUrl = isSafeDocumentUrl(rawDocumentUrl) ? rawDocumentUrl : undefined;
   const hasOriginalDocument = Boolean(documentUrl);
 
   const rawFileName =
@@ -56,69 +51,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const fileName = rawFileName || `${bill.providerName.replace(/\s+/g, '_')}_Invoice${defaultExt}`;
 
   const handleDownload = async () => {
-    if (hasOriginalDocument && documentUrl) {
-      setIsDownloading(true);
-      try {
-        if (documentUrl.startsWith('data:')) {
-          const link = document.createElement('a');
-          link.href = documentUrl;
-          link.download = fileName;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-        } else {
-          // Fetch from Cloudflare storage as blob to guarantee correct download with filename
-          const response = await fetch(documentUrl);
-          if (!response.ok) throw new Error(`HTTP ${response.status}: Failed to fetch file`);
-          const blob = await response.blob();
-          const blobUrl = URL.createObjectURL(blob);
-          const link = document.createElement('a');
-          link.href = blobUrl;
-          link.download = fileName;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
-        }
-      } catch (err: any) {
-        console.warn('Direct blob download failed, falling back to window.open / anchor download:', err);
-        const link = document.createElement('a');
-        link.href = documentUrl;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.download = fileName;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-      } finally {
-        setIsDownloading(false);
-      }
-    } else {
-      // Generate a structured printable receipt text file for sample/demo bills without attachment
-      const content = `=====================================================
-HOUSESPLITS - OFFICIAL BILL RECEIPT
-=====================================================
-Provider:       ${bill.providerName}
-Category:       ${category?.name || 'Utility'}
-Invoice Ref:    ${bill.invoiceNumber || 'N/A'}
-Total Amount:   ${formatCurrency(bill.totalAmount, bill.currency)}
-Due Date:       ${bill.dueDate}
-Issue Date:     ${bill.issueDate || 'N/A'}
-Paid by Admin:  ${bill.paidToProvider ? 'YES' : 'PENDING'}
-
-ROOMMATE SPLITS:
-${bill.splits.map((s) => `- ${s.profileId}: ${s.percentage}% (${formatCurrency(s.amountDue, bill.currency)}) - Status: ${s.status}`).join('\n')}
-=====================================================`;
-
-      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${fileName.replace(/\.[^/.]+$/, '')}_receipt.txt`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+    setIsDownloading(true);
+    try {
+      await downloadBillDocument(bill, fileName, documentUrl, category);
+    } finally {
+      setIsDownloading(false);
     }
   };
 
@@ -142,8 +79,6 @@ ${bill.splits.map((s) => `- ${s.profileId}: ${s.percentage}% (${formatCurrency(s
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 overflow-y-auto">
       <div className="relative w-full max-w-xl bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl p-6 overflow-hidden my-8 space-y-5">
-        
-        {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-zinc-800">
           <div className="flex items-center gap-2.5">
             <span className="p-2 rounded-xl bg-brand-500/10 text-brand-400 border border-brand-500/20">
@@ -156,12 +91,15 @@ ${bill.splits.map((s) => `- ${s.profileId}: ${s.percentage}% (${formatCurrency(s
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800">
+          <button
+            onClick={onClose}
+            aria-label="Close document viewer"
+            className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800"
+          >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Document Visual Details Card */}
         <div className="p-5 rounded-xl bg-zinc-950 border border-zinc-800 space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -196,7 +134,6 @@ ${bill.splits.map((s) => `- ${s.profileId}: ${s.percentage}% (${formatCurrency(s
             </div>
           </div>
 
-          {/* Document Preview Frame */}
           {hasOriginalDocument && documentUrl ? (
             <div className="rounded-xl bg-zinc-900/80 border border-zinc-800 p-4 flex flex-col items-center justify-center text-center">
               {isImage ? (
@@ -219,7 +156,6 @@ ${bill.splits.map((s) => `- ${s.profileId}: ${s.percentage}% (${formatCurrency(s
                 </div>
               )}
 
-              {/* Quick Actions for Existing Document */}
               <div className="flex items-center gap-2 mt-3 pt-3 border-t border-zinc-800/80 w-full justify-center">
                 {!documentUrl.startsWith('data:') && (
                   <a
@@ -232,9 +168,38 @@ ${bill.splits.map((s) => `- ${s.profileId}: ${s.percentage}% (${formatCurrency(s
                     <span>Open in New Tab</span>
                   </a>
                 )}
-                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white text-xs font-semibold border border-zinc-700 cursor-pointer transition-colors">
-                  {isUploadingAttachment ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5 text-brand-400" />}
-                  <span>{isUploadingAttachment ? 'Uploading...' : 'Replace File'}</span>
+                {isAdmin && (
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white text-xs font-semibold border border-zinc-700 cursor-pointer transition-colors">
+                    {isUploadingAttachment ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5 text-brand-400" />}
+                    <span>{isUploadingAttachment ? 'Uploading...' : 'Replace File'}</span>
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      disabled={isUploadingAttachment}
+                      onChange={(e) => e.target.files?.[0] && handleAttachDocument(e.target.files[0])}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+              {uploadError && (
+                <p className="text-xs text-rose-400 mt-2 font-medium">{uploadError}</p>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-xl bg-zinc-900/60 border border-zinc-800/80 p-5 flex flex-col items-center text-center">
+              <div className="w-12 h-12 rounded-2xl bg-zinc-800/80 text-zinc-500 flex items-center justify-center mb-2.5">
+                <FileText className="w-6 h-6" />
+              </div>
+              <p className="text-xs font-bold text-zinc-300">No Original Document Attached</p>
+              <p className="text-[11px] text-zinc-500 mt-1 max-w-sm leading-relaxed">
+                This bill was recorded manually without a scanned document.
+              </p>
+
+              {isAdmin && (
+                <label className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500/10 hover:bg-brand-500/20 text-brand-400 border border-brand-500/30 text-xs font-bold cursor-pointer transition-colors shadow-sm">
+                  {isUploadingAttachment ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  <span>{isUploadingAttachment ? 'Uploading File...' : 'Attach Original Invoice Document'}</span>
                   <input
                     type="file"
                     accept="image/*,application/pdf"
@@ -243,30 +208,7 @@ ${bill.splits.map((s) => `- ${s.profileId}: ${s.percentage}% (${formatCurrency(s
                     className="hidden"
                   />
                 </label>
-              </div>
-            </div>
-          ) : (
-            /* No Document Attached Case */
-            <div className="rounded-xl bg-zinc-900/60 border border-zinc-800/80 p-5 flex flex-col items-center text-center">
-              <div className="w-12 h-12 rounded-2xl bg-zinc-800/80 text-zinc-500 flex items-center justify-center mb-2.5">
-                <FileText className="w-6 h-6" />
-              </div>
-              <p className="text-xs font-bold text-zinc-300">No Original Document Attached</p>
-              <p className="text-[11px] text-zinc-500 mt-1 max-w-sm leading-relaxed">
-                This bill was recorded manually without a scanned document. You can attach the original invoice PDF or photo now, or download a structured receipt summary.
-              </p>
-              
-              <label className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500/10 hover:bg-brand-500/20 text-brand-400 border border-brand-500/30 text-xs font-bold cursor-pointer transition-colors shadow-sm">
-                {isUploadingAttachment ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                <span>{isUploadingAttachment ? 'Uploading File...' : 'Attach Original Invoice Document'}</span>
-                <input
-                  type="file"
-                  accept="image/*,application/pdf"
-                  disabled={isUploadingAttachment}
-                  onChange={(e) => e.target.files?.[0] && handleAttachDocument(e.target.files[0])}
-                  className="hidden"
-                />
-              </label>
+              )}
 
               {uploadError && (
                 <p className="text-xs text-rose-400 mt-2 font-medium">{uploadError}</p>
@@ -275,7 +217,6 @@ ${bill.splits.map((s) => `- ${s.profileId}: ${s.percentage}% (${formatCurrency(s
           )}
         </div>
 
-        {/* Actions Footer */}
         <div className="flex items-center justify-between pt-2 border-t border-zinc-800">
           <button
             onClick={onClose}
@@ -289,11 +230,7 @@ ${bill.splits.map((s) => `- ${s.profileId}: ${s.percentage}% (${formatCurrency(s
             disabled={isDownloading}
             className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-400 disabled:opacity-50 text-black font-bold text-xs shadow-glow transition-all"
           >
-            {isDownloading ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Download className="w-4 h-4" />
-            )}
+            {isDownloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
             <span>
               {isDownloading
                 ? 'Downloading...'
@@ -303,7 +240,6 @@ ${bill.splits.map((s) => `- ${s.profileId}: ${s.percentage}% (${formatCurrency(s
             </span>
           </button>
         </div>
-
       </div>
     </div>
   );

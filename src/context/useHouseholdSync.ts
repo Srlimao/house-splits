@@ -38,6 +38,11 @@ export function useHouseholdSync({
   setBills,
 }: UseHouseholdSyncParams) {
   useEffect(() => {
+    if (!currentUser) return;
+
+    const targetHouseId = inspectingHouseholdId || currentUser.householdId;
+    if (!targetHouseId && currentUser.isSystemManager) return;
+
     let cancelled = false;
 
     const syncData = async () => {
@@ -45,7 +50,6 @@ export function useHouseholdSync({
         const houses = await apiClient.households.getAll();
         if (cancelled || !houses || houses.length === 0) return;
 
-        const targetHouseId = inspectingHouseholdId || currentUser?.householdId;
         const dbHouse =
           (targetHouseId && houses.find((h: any) => h.id === targetHouseId)) || houses[0];
         if (!dbHouse?.id) return;
@@ -81,6 +85,7 @@ export function useHouseholdSync({
           .map((dbP) => ({
             id: dbP.id,
             householdId: dbP.household_id || dbP.householdId || dbHouse.id,
+            authUserId: dbP.authUserId ?? dbP.auth_user_id ?? null,
             fullName: dbP.full_name || dbP.fullName || 'Roommate',
             nickname: dbP.nickname,
             email: dbP.email,
@@ -124,5 +129,5 @@ export function useHouseholdSync({
     return () => {
       cancelled = true;
     };
-  }, [currentUser?.householdId, currentUser?.id, currentUser?.email, inspectingHouseholdId]);
+  }, [currentUser?.householdId, currentUser?.id, currentUser?.email, currentUser?.isSystemManager, inspectingHouseholdId]);
 }

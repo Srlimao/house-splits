@@ -114,13 +114,16 @@ export function normalizeHousehold(
     notes: typeof rawPay.notes === 'string' ? rawPay.notes : fallback.adminPaymentInfo?.notes || '',
   };
 
+  const discordUrl =
+    typeof rawHook.discordUrl === 'string'
+      ? rawHook.discordUrl
+      : typeof rawHook.discord_url === 'string'
+      ? rawHook.discord_url
+      : fallback.webhookSettings?.discordUrl || '';
+
   const webhookSettings: WebhookSettings = {
-    discordUrl:
-      typeof rawHook.discordUrl === 'string'
-        ? rawHook.discordUrl
-        : typeof rawHook.discord_url === 'string'
-        ? rawHook.discord_url
-        : fallback.webhookSettings?.discordUrl || '',
+    discordUrl,
+    hasDiscordWebhook: Boolean(rawHook.hasDiscordWebhook ?? discordUrl),
     telegramBotToken: rawHook.telegramBotToken ?? rawHook.telegram_bot_token,
     telegramChatId: rawHook.telegramChatId ?? rawHook.telegram_chat_id,
     notifyOnNewBill:
@@ -133,7 +136,7 @@ export function normalizeHousehold(
     id: raw?.id || fallback.id,
     name: raw?.name || fallback.name,
     currency: raw?.currency || fallback.currency || 'EUR',
-    inviteCode: raw?.inviteCode || raw?.invite_code || fallback.inviteCode || 'MAPLE-2026',
+    inviteCode: raw?.inviteCode || raw?.invite_code || fallback.inviteCode || '',
     adminPaymentInfo,
     webhookSettings,
     createdAt: raw?.createdAt || raw?.created_at || fallback.createdAt || new Date().toISOString(),
